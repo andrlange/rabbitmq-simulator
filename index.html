@@ -4,10 +4,40 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="Browser-only RabbitMQ simulator for planning, testing and training." />
-    <title>RabbitMQ Simulator</title>
+    <meta name="description" content="Plan, test and learn RabbitMQ in the browser: exchanges, routing, quorum queues, streams and clusters for every version from 3.5 to 4.4. Free and open source, no backend." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="RabbitMQ Simulator" />
+    <meta property="og:title" content="RabbitMQ Simulator: queues, streams and clusters in the browser" />
+    <meta property="og:description" content="Plan, test and learn RabbitMQ in the browser: exchanges, routing, quorum queues, streams and clusters for every version from 3.5 to 4.4." />
+    <meta name="twitter:card" content="summary" />
+    <title>RabbitMQ Simulator: queues, streams and clusters in the browser</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "RabbitMQ Simulator",
+        "description": "A visual simulator for RabbitMQ message flows that runs entirely in the browser: exchanges and routing, classic and quorum queues, streams and super streams, protocols, plugins and clusters, for every RabbitMQ version from 3.5 to 4.4. For planning, testing and training.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires JavaScript",
+        "inLanguage": ["en", "de", "es", "it", "fr", "nl"],
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
+        "sameAs": ["https://github.com/andrlange/rabbitmq-simulator"]
+      }
+    </script>
   </head>
   <body>
+    <noscript>
+      <h1>RabbitMQ Simulator</h1>
+      <p>
+        A visual simulator for RabbitMQ message flows that runs entirely in the browser. Design
+        topologies, follow messages through exchanges, queues and streams, play through failures
+        in a simulated cluster and learn RabbitMQ step by step, for every version from 3.5 to 4.4.
+        It needs JavaScript.
+      </p>
+      <p>RabbitMQ is a trademark of Broadcom Inc. and/or its subsidiaries. This independent project is not affiliated with Broadcom.</p>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -25,6 +25,19 @@ function versionMeta(): Plugin {
   };
 }
 
+/**
+ * Favicon: a file next to index.html for hosted builds (search engines need a URL), and a data
+ * URL in the single file, which must not load anything (file://, sandboxed portals).
+ */
+function favicon(single: boolean): Plugin {
+  const svg = readFileSync(new URL("./public/favicon.svg", import.meta.url), "utf8");
+  const href = single ? `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}` : "./favicon.svg";
+  return {
+    name: "rmqsim-favicon",
+    transformIndexHtml: () => [{ tag: "link", attrs: { rel: "icon", href, type: "image/svg+xml" }, injectTo: "head" }],
+  };
+}
+
 // Two build targets:
 //   default  -> dist/         multi-file build for the container / static hosting
 //   single   -> dist-single/  one self-contained index.html that runs from file://
@@ -32,9 +45,12 @@ export default defineConfig(({ mode }) => {
   const single = mode === "single";
   return {
     base: "./",
+    // public/ (favicon, 404 page) belongs to the hosted build; the single file embeds what it needs.
+    publicDir: single ? false : "public",
     plugins: [
       react(),
       versionMeta(),
+      favicon(single),
       ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : []),
       licensesPlugin({ header: NOTICE_HEADER, embedInHtml: single }),
     ],

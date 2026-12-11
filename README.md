@@ -121,10 +121,15 @@ and the third-party license texts are all embedded. Settings are stored in the b
 ```sh
 npm run container:build        # builds rabbitmq-simulator:<version>, then scans it with Trivy
 docker run --rm -p 8080:8080 --read-only --tmpfs /tmp \
-  --cap-drop ALL --security-opt no-new-privileges rabbitmq-simulator:1.0.0
+  --cap-drop ALL --security-opt no-new-privileges rabbitmq-simulator:1.0.1
 ```
 
 Then open <http://localhost:8080>. `/healthz` answers `ok` for probes.
+
+For public hosting, nginx serves `robots.txt`, `sitemap.xml` and a canonical `Link` header built
+from the request's host, so the image needs no configuration per domain. Behind a TLS-terminating
+proxy, send `X-Forwarded-Proto: https` so these URLs use `https`. Unknown paths return 404: the
+app routes with the URL fragment and needs no fallback.
 
 The image is OCI-compliant. Build attaches an SBOM and SLSA provenance, and
 `OCI_TAR=1 npm run container:build` also writes an OCI image layout tarball. The

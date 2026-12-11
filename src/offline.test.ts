@@ -17,10 +17,13 @@ function sourceFiles(dir: string): string[] {
     .map((e) => join(e.parentPath, e.name));
 }
 
-const FILES = [...sourceFiles(join(ROOT, "src")), join(ROOT, "index.html")];
+const FILES = [...sourceFiles(join(ROOT, "src")), ...sourceFiles(join(ROOT, "public")), join(ROOT, "index.html")];
 
-/** Hosts that may appear: documentation links (opened on purpose, or in comments) and the SVG namespace. */
-const ALLOWED_HOSTS = new Set(["www.rabbitmq.com", "github.com", "www.w3.org"]);
+/**
+ * Hosts that may appear: documentation links (opened on purpose, or in comments), the SVG namespace
+ * and the schema.org vocabulary of the structured data (an identifier, never loaded).
+ */
+const ALLOWED_HOSTS = new Set(["www.rabbitmq.com", "github.com", "www.w3.org", "schema.org"]);
 
 describe("air-gapped runtime", () => {
   it("uses no network APIs", () => {

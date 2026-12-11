@@ -341,7 +341,9 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - `Dockerfile`: build stage `cgr.dev/chainguard/node:latest-dev@sha256:…` runs `npm ci`,
   `npm run check`, `npm run build` and removes source maps; runtime `cgr.dev/chainguard/nginx@sha256:…`.
 - OCI labels (`org.opencontainers.image.*`), SBOM + provenance attestations, optional OCI layout tarball.
-- nginx: port 8080, user 65532, only writes to `/tmp` (read-only root FS works), SPA fallback,
+- nginx: port 8080, user 65532, only writes to `/tmp` (read-only root FS works), real 404 page (no SPA
+  fallback: routing uses the fragment), `robots.txt`/`sitemap.xml`/canonical `Link` header built from the
+  request host and `X-Forwarded-Proto` (never hard-code a domain in the image),
   immutable cache for `/assets/`, `no-cache` for `index.html`, `.map` → 404, `/healthz`,
   strict CSP and security headers (`deploy/security-headers.conf`).
 - Distroless: no shell, so no Docker `HEALTHCHECK`; orchestrators probe `/healthz`.

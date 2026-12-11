@@ -3,6 +3,17 @@
 All notable changes to this project are documented here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.0.1 (2026-12-11)
+
+Search engines and hosting:
+
+- `robots.txt` and `sitemap.xml`, and a canonical link header, built by nginx from the request host
+  (and `X-Forwarded-Proto` behind a TLS proxy), so the same image works on any domain.
+- Unknown paths now return a real 404 page instead of the app: routing uses the URL fragment, so
+  the SPA fallback was never needed (search engines reported every path as a duplicate page).
+- Favicon (a file for hosted builds, embedded in the single file), a descriptive title and
+  description, Open Graph tags, `WebApplication` structured data and a `<noscript>` summary.
+
 ## 1.0.0 (2026-12-11)
 
 First release. The simulator covers the full planned scope:
