@@ -168,8 +168,16 @@ hints next to the options.
   evaluate it; they cancel just that consumer. `x-consumer-timeout` exists from 4.3.
 - Delayed messages (4.4): the simulator reads `x-opt-delivery-time` from the message headers
   (in RabbitMQ it is an AMQP 1.0 message annotation). Deferred messages are not simulated.
-- Replication, Raft terms and leader placement come with the cluster simulation (M5); until
-  then a quorum queue behaves like a single healthy Raft group.
+- Without a simulated cluster a quorum queue behaves like a single healthy Raft group; with one,
+  see "Cluster (M5)" below.
+
+**Direct reply-to and RPC**
+- A client with reply_to `amq.rabbitmq.reply-to` consumes from the pseudo-queue with automatic
+  acknowledgements (manual acks fail with PRECONDITION_FAILED); the broker rewrites reply_to to
+  `amq.rabbitmq.reply-to.<token>` and delivers replies to that consumer without a queue. A reply
+  to a client that is gone is unroutable. Modelled for AMQP 0-9-1 clients only.
+- An RPC server answers after successful processing on the default exchange with the request's
+  reply_to and correlation id; a reply queue can be used instead of direct reply-to.
 
 **Streams (M3)**
 - A stream is a log of chunks inside segments. Messages published within 100 ms of virtual time
@@ -245,8 +253,9 @@ hints next to the options.
   heals. With Khepri (forced from 4.3) the strategy is ignored: Raft keeps the majority working.
 - Default member counts: quorum queues min(3, nodes) (`x-quorum-initial-group-size`), streams all nodes
   (`x-initial-cluster-size`) (verify the stream default per version). `balanced` leader placement picks the
-  node with the fewest leaders. AZ placement (4.4) spreads members over zones first; the exact
-  configuration mechanism of 4.4 is not modelled (verify).
+  node with the fewest leaders. AZ placement (4.4) spreads members over zones first (in RabbitMQ:
+  `node_tags.az` plus `x-member-placement-tag` or the `member-placement-tag` policy; the
+  simulator has a checkbox and does not export the argument).
 
 ## Sources
 - https://www.rabbitmq.com/release-information

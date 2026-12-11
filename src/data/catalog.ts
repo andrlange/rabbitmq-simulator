@@ -2,6 +2,7 @@
  * Demo catalog: ready-made scenarios to load with one click.
  * English is required; other locales fall back to English when missing.
  */
+import { DIRECT_REPLY_TO } from "../engine/broker";
 import { ScenarioBuilder } from "../engine/builder";
 import type { FeatureId } from "../engine/features";
 import type { Scenario } from "../engine/scenario";
@@ -386,6 +387,26 @@ export const CATALOG: CatalogEntry[] = [
       });
       b.producerTo("gateway", q, { rate: 1 });
       b.consumer("psp-client", q, { prefetch: 5, processingMs: 200, failureRate: 0.6, onFailure: "reject-requeue" });
+      return b.done();
+    },
+  },
+
+  {
+    id: "rpc", area: "queues", requires: ["amqp.directReplyTo"],
+    title: { en: "RPC with direct reply-to", de: "RPC mit Direct Reply-to" },
+    summary: {
+      en: "A client sends requests with reply_to amq.rabbitmq.reply-to; a server answers each one on the default exchange.",
+      de: "Ein Client sendet Anfragen mit reply_to amq.rabbitmq.reply-to; ein Server beantwortet jede über den Default Exchange.",
+    },
+    watch: {
+      en: "Replies reach the client without any reply queue. The client's inspector shows replies and the round trip time.",
+      de: "Antworten erreichen den Client ganz ohne Reply-Queue. Der Inspector des Clients zeigt Antworten und Antwortzeit.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "RPC with direct reply-to");
+      const q = b.queue("rpc.requests");
+      b.producerTo("rpc-client", q, { rate: 2, replyTo: DIRECT_REPLY_TO, persistent: false });
+      b.consumer("rpc-server", q, { reply: true, prefetch: 1, processingMs: 250 });
       return b.done();
     },
   },

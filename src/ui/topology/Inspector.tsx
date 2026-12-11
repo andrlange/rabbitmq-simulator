@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { featureStatus, isAvailable } from "../../engine/features";
-import { effectiveMaxMessageSize } from "../../engine/broker";
+import { DIRECT_REPLY_TO, effectiveMaxMessageSize } from "../../engine/broker";
 import { CORE_EXCHANGE_TYPES, EXCHANGE_TYPES, type ExchangeType } from "../../engine/model";
 import type { DelayedRetryType, OverflowMode } from "../../engine/queues/queue";
 import {
@@ -718,6 +718,7 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
           hint={filterGate ?? t("insp.filterValuesHint")} onCommit={(v) => set((e) => { e.filterValues = v.filter((x) => x !== ""); })}
         />
       </Section>
+      <RpcClient p={p} s={s} />
       <ClientConnection client={p} kind="producer" s={s} />
     </>
   );
@@ -856,6 +857,9 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
           />
         </Section>
       )}
+      <Section title={t("rpc.title")} info="rpcServer">
+        <CheckField label={t("rpc.reply")} checked={c.reply} hint={t("rpc.replyHint")} onChange={(x) => set((e) => { e.reply = x; })} />
+      </Section>
       <ClientConnection client={c} kind="consumer" s={s} />
     </>
   );
@@ -971,6 +975,33 @@ function ScenarioInspector({ s }: { s: Scenario }) {
       <p className="muted">{t("insp.nothingSelected")}</p>
       <BrokerSettings s={s} />
     </>
+  );
+}
+
+/**
+ * RPC client: reply_to as direct reply-to (no queue, AMQP 0-9-1) or a reply queue.
+ * https://www.rabbitmq.com/docs/direct-reply-to
+ */
+function RpcClient({ p, s }: { p: ProducerSpec; s: Scenario }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const view = useSim((st) => st.snap?.producers[p.id]);
+  const set = (fn: (e: ProducerSpec) => void): void => update((d) => { const e = d.clients.producers.find((y) => y.id === p.id); if (e) fn(e); });
+  const options: Array<Option<string>> = [
+    { value: "", label: t("rpc.none") },
+    { value: DIRECT_REPLY_TO, label: t("rpc.direct"), disabledReason: p.protocol === "amqp091" ? null : t("rpc.amqpOnly") },
+    ...s.topology.queues.filter((q) => (q.type === "classic" || q.type === "quorum") && q.name !== "").map((q) => ({ value: q.id, label: q.name })),
+  ];
+  return (
+    <Section title={t("rpc.title")} info="rpc">
+      <SelectField label={t("rpc.replyTo")} value={p.replyTo ?? ""} options={options} onChange={(x) => set((e) => { e.replyTo = x === "" ? null : x; })} />
+      {p.replyTo === DIRECT_REPLY_TO && (
+        <dl className="stats">
+          <Stat label={t("rpc.replies")} value={f.num(view?.replies ?? 0)} />
+          <Stat label={t("rpc.latency")} value={view?.replyLatency == null ? "–" : f.ms(view.replyLatency)} />
+        </dl>
+      )}
+    </Section>
   );
 }
 

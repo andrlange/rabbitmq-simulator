@@ -869,5 +869,20 @@
   "cluster.badge.unavailable": "No disponible",
   "cluster.badge.partitions": "{{n}} particiones colocadas",
   "cluster.badge.via": "Vía {{node}}",
-  "cluster.badge.offline": "Desconectado"
+  "cluster.badge.offline": "Desconectado",
+  "rpc.title": "Petición/respuesta (RPC)",
+  "rpc.replyTo": "Responder a",
+  "rpc.none": "Sin respuestas",
+  "rpc.direct": "Direct reply-to (amq.rabbitmq.reply-to)",
+  "rpc.amqpOnly": "solo AMQP 0-9-1",
+  "rpc.replies": "Respuestas",
+  "rpc.latency": "Tiempo medio de ida y vuelta",
+  "rpc.reply": "Responder a peticiones con reply_to",
+  "rpc.replyHint": "Tras procesar, el consumer publica una respuesta en el default exchange con reply_to como routing key y el mismo correlation id.",
+  "rpc.nodeSummary": "RPC, {{n}} respuestas",
+  "trace.rpcReply": "{{consumer}} responde a {{to}}",
+  "trace.rpcReceived": "{{producer}} recibió la respuesta a {{correlation}}",
+  "issue.rpc.directReplyProtocol": "Direct reply-to solo está modelado para clientes AMQP 0-9-1; no se reciben respuestas.",
+  "info.rpc": "El cliente pone reply_to y un correlation id en cada petición. Con direct reply-to el broker entrega la respuesta directamente al cliente que espera: sin cola de respuesta, el consumer de respuestas debe usar confirmación automática. Con una cola de respuesta, otro consumer lee las respuestas.",
+  "info.rpcServer": "Un servidor RPC procesa una petición y publica la respuesta en el default exchange, con el reply_to de la petición como routing key. Una respuesta a un cliente que ya no existe no se puede enrutar."
 }

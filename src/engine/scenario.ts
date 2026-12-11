@@ -152,6 +152,8 @@ export interface ProducerSpec {
   /** Cluster: node the client connects to (null = first node), and whether it reconnects elsewhere. */
   node: string | null;
   reconnect: boolean;
+  /** RPC client: reply_to is direct reply-to ("amq.rabbitmq.reply-to"), a queue id, or none. */
+  replyTo: string | null;
 }
 
 export interface ConsumerSpec {
@@ -198,6 +200,8 @@ export interface ConsumerSpec {
   mqttQos: 0 | 1;
   node: string | null;
   reconnect: boolean;
+  /** RPC server: answers every processed message that carries reply_to. */
+  reply: boolean;
 }
 
 /**
@@ -386,7 +390,7 @@ export function defaultProducer(id: string, name: string): ProducerSpec {
   return {
     id, name, exchange: null, routingKeys: [""], pattern: "constant", rate: 1, burstSize: 10, burstIntervalMs: 5000,
     limit: null, bodySize: 1024, persistent: true, priority: null, expiration: null, headers: {}, mandatory: false, confirms: true, delayMs: null,
-    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, node: null, reconnect: true,
+    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, node: null, reconnect: true, replyTo: null,
   };
 }
 
@@ -395,7 +399,7 @@ export function defaultConsumer(id: string, name: string): ConsumerSpec {
     id, name, queue: null, prefetch: 10, autoAck: false, processingMs: 500, processing: "fixed",
     failureRate: 0, onFailure: "requeue", priority: 0, active: true,
     offset: "default", offsetValue: 0, filters: [], matchUnfiltered: false, group: null, singleActive: false, trackOffsets: false,
-    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, node: null, reconnect: true,
+    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, node: null, reconnect: true, reply: false,
   };
 }
 
@@ -601,7 +605,7 @@ export function parseScenario(input: unknown): ParseResult {
       mandatory: bool(o, "mandatory", false), confirms: bool(o, "confirms", true), delayMs: intOrNull(o, "delayMs"),
       filterValues: stringsOf(o["filterValues"], []), superStreamRouting: o["superStreamRouting"] === "key" ? "key" : "hash",
       protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
-      node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true),
+      node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true), replyTo: strOrNull(o, "replyTo"),
     });
   }
   const consumers: ConsumerSpec[] = [];
@@ -619,7 +623,7 @@ export function parseScenario(input: unknown): ParseResult {
       singleActive: bool(o, "singleActive", false), trackOffsets: bool(o, "trackOffsets", false),
       protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), subscribeTo: strOrNull(o, "subscribeTo"),
       topicFilters: stringsOf(o["topicFilters"], ["#"]), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
-      node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true),
+      node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true), reply: bool(o, "reply", false),
     });
   }
 

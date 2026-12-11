@@ -171,7 +171,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [x] Dead lettering with `x-death` / `x-first-death-*` (≥3.7), reasons rejected/expired/maxlen, cycle detection
 - [ ] Consumer priority (`x-priority`), exclusive consumers, global QoS (deprecated ≥3.13), consumer timeout
 - [ ] Exclusive / auto-delete queues and `x-expires` (needs connections), transactions
-- [ ] **Direct reply-to** (`amq.rabbitmq.reply-to`), RPC pattern
+- [x] **Direct reply-to** (`amq.rabbitmq.reply-to`), RPC pattern (client reply_to/correlation id, RPC server consumers)
 - [ ] Policies and operator policies (priority, pattern, apply-to); "effective arguments" in the inspector
 - [x] Simulation runner: producers/consumers with profiles on the scheduler, Web Worker bridge (main-thread fallback)
 - [x] Topology editor (React Flow) with equivalent list view; inspector; event trace; message inspector; live metrics
@@ -179,7 +179,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [x] Demo catalog (`src/data/catalog.ts`): work queue, pub/sub, routing, topics, headers, DLX retry, alternate exchange,
   overflow, priority, TTL, prefetch, auto-ack, exchange-to-exchange, mandatory; stream and cluster demos are listed but
   locked until M3/M5
-- [ ] RPC demo (needs direct reply-to)
+- [x] RPC demo
 
 ### M2 – Quorum queues
 - [x] `x-queue-type: quorum`, delivery limit (default 20 from 4.0), poison message handling,

@@ -3,7 +3,7 @@
  * the discrete-event scheduler. Pure and deterministic; the UI drives the
  * virtual clock from a Web Worker.
  */
-import { type AlarmResource, type BrokerEvent, Broker, type DeclareWarning, type Delivery, EVENT_EXCHANGE, type StreamConsumeOptions } from "./broker";
+import { type AlarmResource, type BrokerEvent, Broker, type DeclareWarning, type Delivery, DIRECT_REPLY_TO, EVENT_EXCHANGE, type StreamConsumeOptions } from "./broker";
 import { isAvailable } from "./features";
 import { AmqpError, type BindingDef, type HeaderValue, type MessageProperties } from "./model";
 import type { OffsetSpec, StreamQueue } from "./queues/stream";
@@ -61,7 +61,7 @@ export type TraceType =
   | "unroutable-released" | "subscribed" | "link-transferred" | "link-dropped" | "link-done" | "link-error"
   | "node-state" | "partition" | "leader-lost" | "leader-elected" | "quorum-lost" | "mirror-promoted" | "mirror-added"
   | "member-added" | "member-removed" | "node-restarted" | "messages-lost" | "queue-unavailable"
-  | "client-disconnected" | "client-reconnected" | "consumer-waiting";
+  | "client-disconnected" | "client-reconnected" | "consumer-waiting" | "rpc-reply" | "rpc-received";
 
 export interface TraceEvent {
   seq: number;
@@ -156,6 +156,9 @@ export interface ProducerView {
   blocked: boolean;
   /** Cluster: node the client is connected to, or null while disconnected. */
   node: string | null;
+  /** RPC: replies received through direct reply-to, and their mean round trip in ms. */
+  replies: number;
+  replyLatency: number | null;
 }
 
 /** Broker-wide view: resource usage against the scenario's budgets, alarms, held messages. */
@@ -227,6 +230,11 @@ interface ProducerRt {
   view: ProducerView;
   /** The target is a delayed-message exchange: the delay goes into x-delay. */
   delayedExchange: boolean;
+  /** RPC client: direct reply-to consumer tag, reply_to value, and send times by correlation id. */
+  replyTag: string | null;
+  replyTo: string | null;
+  pending: Map<string, number>;
+  latencySum: number;
 }
 
 interface ConsumerRt {
@@ -376,6 +384,8 @@ export class Simulation {
   private readonly stageOf = new Map<number, number>();
   private seq = 0;
   private publishing: ProducerRt | null = null;
+  /** RPC server currently publishing a reply (trace attribution). */
+  private replying: ConsumerRt | null = null;
   private expiryEvent: ScheduledEvent | null = null;
   private expiryAt = Infinity;
 
@@ -732,10 +742,12 @@ export class Simulation {
       this.clientNode.set(spec.id, this.homeNode(spec.node));
       const rt: ProducerRt = {
         spec, exchange, sent: 0, keyIndex: 0, partitions: superSpec ? superSpec.partitions : null, hashedKey: null,
-        view: { published: 0, unroutable: 0, returned: 0, nacked: 0, stopped: exchange === null, blocked: false, node: null },
+        view: { published: 0, unroutable: 0, returned: 0, nacked: 0, stopped: exchange === null, blocked: false, node: null, replies: 0, replyLatency: null },
         delayedExchange: s.topology.exchanges.some((x) => x.id === spec.exchange && x.type === "x-delayed-message"),
+        replyTag: null, replyTo: null, pending: new Map(), latencySum: 0,
       };
       this.producers.set(spec.id, rt);
+      if (exchange !== null) this.setupReplies(rt);
       if (exchange !== null && spec.pattern !== "manual") {
         const first = spec.pattern === "poisson" ? this.rng.exponential(1000 / spec.rate) : 0;
         this.scheduler.at(first, () => this.fireProducer(rt));
@@ -883,6 +895,12 @@ export class Simulation {
         : { ...props.headers, "x-opt-delivery-time": this.scheduler.now + spec.delayMs };
     }
     props.messageId = `${spec.name}-${p.sent + 1}`;
+    if (p.replyTo !== null) {
+      // RPC request: reply_to and a correlation id to match the reply.
+      props.replyTo = p.replyTo;
+      props.correlationId = props.messageId;
+      if (p.replyTag !== null) p.pending.set(props.messageId, this.scheduler.now);
+    }
     if (filterValue !== undefined) props.headers = { ...props.headers, "x-stream-filter-value": filterValue };
 
     p.sent++;
@@ -891,7 +909,9 @@ export class Simulation {
     if (cluster && node !== null) this.broker.writeGate = (q) => cluster.canWrite(q, node);
     try {
       // Only AMQP 0-9-1 has the mandatory flag; AMQP 1.0 settles unroutable messages as released.
-      const out = this.broker.publish(p.exchange, key, props, { mandatory: spec.protocol === "amqp091" && spec.mandatory, bodySize: spec.bodySize });
+      const out = this.broker.publish(p.exchange, key, props, {
+        mandatory: spec.protocol === "amqp091" && spec.mandatory, bodySize: spec.bodySize, ...(p.replyTag !== null ? { replyConsumer: p.replyTag } : {}),
+      });
       p.view.published++;
       if (out.queues.length === 0) p.view.unroutable++;
       if (out.returned || (spec.protocol === "amqp10" && out.queues.length === 0 && !p.delayedExchange)) p.view.returned++;
@@ -1245,17 +1265,75 @@ export class Simulation {
     const d = c.current;
     c.current = null;
     c.timer = null;
+    if (d && c.tags.includes(d.consumerTag) && autoAckOf(c.spec)) this.sendReply(c, d);
     if (d && c.tags.includes(d.consumerTag) && !autoAckOf(c.spec)) {
       // MQTT has no negative acknowledgement: a QoS 1 subscriber always sends PUBACK.
       const failed = !isMqtt(c.spec.protocol) && c.spec.failureRate > 0 && this.rng.next() < c.spec.failureRate;
       const action = c.spec.onFailure;
-      if (!failed) this.broker.ack(d.consumerTag, d.deliveryTag);
+      if (!failed) {
+        this.broker.ack(d.consumerTag, d.deliveryTag);
+        this.sendReply(c, d);
+      }
       else if (c.spec.protocol === "amqp10") this.broker.settleOutcome(d.consumerTag, d.deliveryTag, action === "released" || action === "modified" ? action : action === "reject" ? "rejected" : "released");
       else if (action === "reject" || action === "reject-requeue") this.broker.reject(d.consumerTag, d.deliveryTag, action === "reject-requeue");
       else this.broker.nack(d.consumerTag, d.deliveryTag, { requeue: true });
     }
     this.processNext(c);
     this.afterEvent();
+  }
+
+  /**
+   * RPC server: answers a processed request on the default exchange with the request's
+   * reply_to as routing key and its correlation id. https://www.rabbitmq.com/tutorials/tutorial-six-javascript
+   */
+  private sendReply(c: ConsumerRt, d: Delivery): void {
+    const to = d.message.properties.replyTo;
+    if (!c.spec.reply || to === undefined || to === "") return;
+    this.replying = c;
+    try {
+      const props: MessageProperties = { deliveryMode: 1 };
+      if (d.message.properties.correlationId !== undefined) props.correlationId = d.message.properties.correlationId;
+      this.record("rpc-reply", d.message.id, { consumer: c.spec.name, to });
+      this.broker.publish("", to, props, { bodySize: 256 });
+    } catch (e) {
+      const err = describeError(e);
+      this.record("publish-error", null, { producer: c.spec.name, reply: err.reply, detail: err.detail });
+    } finally {
+      this.replying = null;
+    }
+  }
+
+  /**
+   * RPC client: reply_to is either direct reply-to (a consumer on the pseudo-queue, auto-ack,
+   * no queue involved) or the name of a reply queue that another consumer reads.
+   * https://www.rabbitmq.com/docs/direct-reply-to
+   */
+  private setupReplies(p: ProducerRt): void {
+    const to = p.spec.replyTo;
+    if (to === null) return;
+    if (to !== DIRECT_REPLY_TO) {
+      p.replyTo = this.queueNames.get(to) ?? null;
+      return;
+    }
+    if (p.spec.protocol !== "amqp091") {
+      this.issue(p.spec.id, "warning", "rpc.directReplyProtocol");
+      return;
+    }
+    p.replyTag = this.broker.consume(DIRECT_REPLY_TO, {
+      autoAck: true,
+      onDelivery: (d) => {
+        const id = d.message.properties.correlationId;
+        const sent = id === undefined ? undefined : p.pending.get(id);
+        if (id !== undefined) p.pending.delete(id);
+        p.view.replies++;
+        if (sent !== undefined) {
+          p.latencySum += this.scheduler.now - sent;
+          p.view.replyLatency = p.latencySum / p.view.replies;
+        }
+        this.record("rpc-received", d.message.id, { producer: p.spec.name, correlation: id ?? "" });
+      },
+    });
+    p.replyTo = DIRECT_REPLY_TO;
   }
 
   /** The broker cancelled this consumer (timeout): the client forgets its in-flight work. */
@@ -1358,7 +1436,7 @@ export class Simulation {
         if (p && p.spec.exchange !== DEFAULT_EXCHANGE_ID) this.pulse(edgeIds.producer(p.spec.id), "msg", e.messageId, this.lastStage(e.messageId) + 1);
         if (this.linkPublishing) this.pulse(edgeIds.link(this.linkPublishing.spec.id), "msg", e.messageId, this.lastStage(e.messageId) + 1);
         this.record("published", e.messageId, {
-          producer: p?.spec.name ?? this.linkPublishing?.spec.name ?? "", exchange: e.exchange, key: e.routingKey, ...(p && p.hashedKey !== null ? { hashed: p.hashedKey } : {}),
+          producer: p?.spec.name ?? this.linkPublishing?.spec.name ?? this.replying?.spec.name ?? "", exchange: e.exchange, key: e.routingKey, ...(p && p.hashedKey !== null ? { hashed: p.hashedKey } : {}),
         });
         break;
       }
@@ -1396,6 +1474,8 @@ export class Simulation {
       }
       case "chunk-skipped":
         this.record("chunk-skipped", null, { queue: e.queue, consumer: this.consumerName(e.consumerTag), count: e.count, offset: e.firstOffset });
+        break;
+      case "reply-delivered":
         break;
       case "queue-unavailable": {
         const c = this.counters(e.queue);

@@ -93,6 +93,8 @@ export function traceText(t: TFunction, e: TraceEvent): string {
     case "client-disconnected": return t("trace.clientDisconnected", { client: p["client"], node: p["node"] });
     case "client-reconnected": return t("trace.clientReconnected", { client: p["client"], node: p["node"] });
     case "consumer-waiting": return t("trace.consumerWaiting", { consumer: p["consumer"], queue: p["queue"] });
+    case "rpc-reply": return t("trace.rpcReply", { consumer: p["consumer"], to: p["to"] });
+    case "rpc-received": return t("trace.rpcReceived", { producer: p["producer"], correlation: p["correlation"] });
     case "subscribed": return t("trace.subscribed", { consumer: p["consumer"], queue: p["queue"], exchange: p["exchange"], filters: p["filters"] });
     default: return e.type;
   }

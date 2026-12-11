@@ -869,5 +869,20 @@
   "cluster.badge.unavailable": "Niet beschikbaar",
   "cluster.badge.partitions": "{{n}} partities geplaatst",
   "cluster.badge.via": "Via {{node}}",
-  "cluster.badge.offline": "Niet verbonden"
+  "cluster.badge.offline": "Niet verbonden",
+  "rpc.title": "Verzoek/antwoord (RPC)",
+  "rpc.replyTo": "Antwoord naar",
+  "rpc.none": "Geen antwoorden",
+  "rpc.direct": "Direct reply-to (amq.rabbitmq.reply-to)",
+  "rpc.amqpOnly": "alleen AMQP 0-9-1",
+  "rpc.replies": "Antwoorden",
+  "rpc.latency": "Gemiddelde rondetijd",
+  "rpc.reply": "Verzoeken met reply_to beantwoorden",
+  "rpc.replyHint": "Na verwerking publiceert de consumer een antwoord naar de default exchange met reply_to als routing key en hetzelfde correlation id.",
+  "rpc.nodeSummary": "RPC, {{n}} antwoorden",
+  "trace.rpcReply": "{{consumer}} antwoordt naar {{to}}",
+  "trace.rpcReceived": "{{producer}} heeft het antwoord op {{correlation}} ontvangen",
+  "issue.rpc.directReplyProtocol": "Direct reply-to is alleen voor AMQP 0-9-1-clients gemodelleerd; er komen geen antwoorden.",
+  "info.rpc": "De client zet reply_to en een correlation id op elk verzoek. Met direct reply-to geeft de broker het antwoord direct aan de wachtende client: geen antwoord-queue, de antwoord-consumer moet automatisch bevestigen. Met een antwoord-queue leest een andere consumer de antwoorden.",
+  "info.rpcServer": "Een RPC-server verwerkt een verzoek en publiceert het antwoord naar de default exchange, met de reply_to van het verzoek als routing key. Een antwoord aan een client die weg is, is niet routeerbaar."
 }

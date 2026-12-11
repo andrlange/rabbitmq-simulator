@@ -254,6 +254,7 @@ export function ProducerNode({ id, selected }: NodeProps<TopoNode>) {
       <span className="n-name">{p.name}</span>
       <span className="n-sub">{pattern}</span>
       <span className="n-stats">{t("producer.publishedN", { n: f.num(view?.published ?? 0) })}{view?.stopped && p.exchange !== null ? `, ${t("producer.stopped")}` : ""}</span>
+      {p.replyTo !== null && <span className="n-sub">{t("rpc.nodeSummary", { n: f.num(view?.replies ?? 0) })}</span>}
       <ClientPlace id={id} kind="producer" />
       <button type="button" className="n-btn nodrag" onClick={() => simSend({ type: "publish", producerId: id })} disabled={p.exchange === null}>
         {t("producer.publishOne")}

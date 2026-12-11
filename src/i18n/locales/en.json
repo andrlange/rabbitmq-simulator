@@ -869,5 +869,20 @@
   "cluster.badge.unavailable": "Unavailable",
   "cluster.badge.partitions": "{{n}} partitions placed",
   "cluster.badge.via": "Via {{node}}",
-  "cluster.badge.offline": "Disconnected"
+  "cluster.badge.offline": "Disconnected",
+  "rpc.title": "Request/reply (RPC)",
+  "rpc.replyTo": "Reply to",
+  "rpc.none": "No replies",
+  "rpc.direct": "Direct reply-to (amq.rabbitmq.reply-to)",
+  "rpc.amqpOnly": "AMQP 0-9-1 only",
+  "rpc.replies": "Replies",
+  "rpc.latency": "Mean round trip",
+  "rpc.reply": "Answer requests that carry reply_to",
+  "rpc.replyHint": "After processing, the consumer publishes a reply to the default exchange with reply_to as routing key and the same correlation id.",
+  "rpc.nodeSummary": "RPC, {{n}} replies",
+  "trace.rpcReply": "{{consumer}} replies to {{to}}",
+  "trace.rpcReceived": "{{producer}} received the reply to {{correlation}}",
+  "issue.rpc.directReplyProtocol": "Direct reply-to is modelled for AMQP 0-9-1 clients only; no replies are received.",
+  "info.rpc": "The client sets reply_to and a correlation id on each request. With direct reply-to the broker hands the reply straight to the waiting client: no reply queue, the reply consumer must use automatic acknowledgements. With a reply queue, another consumer reads the replies.",
+  "info.rpcServer": "An RPC server processes a request and publishes the answer to the default exchange, using the request's reply_to as routing key. A reply to a client that is gone is unroutable."
 }

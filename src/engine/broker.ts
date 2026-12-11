@@ -49,6 +49,7 @@ export type BrokerEvent =
   | { type: "enqueued"; time: number; messageId: number; queue: string }
   | { type: "publish-rejected"; time: number; messageId: number; queue: string }
   | { type: "queue-unavailable"; time: number; messageId: number; queue: string }
+  | { type: "reply-delivered"; time: number; messageId: number; consumerTag: string }
   | { type: "messages-lost"; time: number; queue: string; count: number; cause: "node-down" | "unsynced-mirror" }
   | { type: "confirmed"; time: number; messageId: number; ack: boolean }
   | {
@@ -100,6 +101,8 @@ export interface DeclareResult {
 
 export interface PublishOptions {
   mandatory?: boolean;
+  /** Direct reply-to consumer of the publishing channel (needed for reply_to amq.rabbitmq.reply-to). */
+  replyConsumer?: string;
   bodySize?: number;
   body?: string;
 }
@@ -246,6 +249,16 @@ const PREDECLARED: ReadonlyArray<[string, ExchangeDef["type"]]> = [
 ];
 
 const GET_CONSUMER = "\u0000basic.get";
+
+/** Pseudo-queue of direct reply-to. https://www.rabbitmq.com/docs/direct-reply-to */
+export const DIRECT_REPLY_TO = "amq.rabbitmq.reply-to";
+
+interface ReplyConsumer {
+  tag: string;
+  address: string;
+  nextDeliveryTag: number;
+  onDelivery: ((d: Delivery) => void) | undefined;
+}
 
 function nonNegativeInt(args: Arguments, key: string): number | null {
   const v = args[key];
@@ -799,6 +812,12 @@ export class Broker {
     }
     const headers: Headers = { ...properties.headers };
     const props: MessageProperties = { ...properties };
+    if (props.replyTo === DIRECT_REPLY_TO) {
+      // The broker replaces the pseudo-queue with the address of the channel's reply consumer.
+      const address = opts.replyConsumer === undefined ? undefined : this.replyAddress.get(opts.replyConsumer);
+      if (address === undefined) throw new AmqpError(ReplyCode.PRECONDITION_FAILED, "fast reply consumer does not exist");
+      props.replyTo = address;
+    }
     this.intercept(props, headers);
     const cc = stringList(headers["CC"]);
     const bcc = stringList(headers["BCC"]);
@@ -828,9 +847,32 @@ export class Broker {
       this.checkAlarms();
       return { messageId: message.id, queues: [], returned: false, confirm: "ack" };
     }
+    if (exchangeName === "" && routingKey.startsWith(`${DIRECT_REPLY_TO}.`)) return this.deliverReply(message, opts.mandatory === true);
     const outcome = this.routeMessage(message, exchangeName, routingKeys, opts.mandatory === true);
     this.checkAlarms();
     return outcome;
+  }
+
+  /**
+   * A reply to a direct reply-to address goes straight to the waiting consumer, without a
+   * queue. If that consumer is gone, the reply is unroutable (returned with mandatory).
+   */
+  private deliverReply(message: Message, mandatory: boolean): PublishOutcome {
+    const rc = this.replyConsumers.get(message.routingKey);
+    if (!rc) {
+      this.emit({ type: "unroutable", time: this.now, messageId: message.id, returned: mandatory });
+      this.emit({ type: "confirmed", time: this.now, messageId: message.id, ack: true });
+      return { messageId: message.id, queues: [], returned: mandatory, confirm: "ack" };
+    }
+    this.emit({ type: "reply-delivered", time: this.now, messageId: message.id, consumerTag: rc.tag });
+    this.emit({ type: "confirmed", time: this.now, messageId: message.id, ack: true });
+    rc.onDelivery?.({ consumerTag: rc.tag, deliveryTag: rc.nextDeliveryTag++, queue: DIRECT_REPLY_TO, redelivered: false, message });
+    return { messageId: message.id, queues: [], returned: false, confirm: "ack" };
+  }
+
+  /** Reply address of a direct reply-to consumer, or undefined. */
+  directReplyAddress(consumerTag: string): string | undefined {
+    return this.replyAddress.get(consumerTag);
   }
 
   /** Routes a published message to its queues and dispatches; emits routing and confirm events. */
@@ -970,6 +1012,9 @@ export class Broker {
    * does a queue deliver at all. Null means a single node where everything is reachable.
    */
   writeGate: ((queue: string) => boolean) | null = null;
+  /** Direct reply-to consumers by reply address, and the address of each consumer tag. */
+  private readonly replyConsumers = new Map<string, ReplyConsumer>();
+  private readonly replyAddress = new Map<string, string>();
   readGate: ((queue: string) => boolean) | null = null;
 
   /** Drops messages after a node failure or a promotion; returns how many were removed. */
@@ -1067,6 +1112,7 @@ export class Broker {
   // --------------------------------------------------------------- consume
 
   consume(queueName: string, opts: ConsumeOptions = {}): string {
+    if (queueName === DIRECT_REPLY_TO) return this.consumeReplies(opts);
     const stream = this.streams.get(queueName);
     if (!stream) this.requireQueue(queueName);
     const tag = opts.consumerTag ?? `amq.ctag-${this.nextConsumerId++}`;
@@ -1100,10 +1146,31 @@ export class Broker {
   }
 
   /**
+   * Direct reply-to consumers must use automatic acknowledgements; each gets its own reply
+   * address. https://www.rabbitmq.com/docs/direct-reply-to#usage
+   */
+  private consumeReplies(opts: ConsumeOptions): string {
+    if (opts.autoAck !== true) throw new AmqpError(ReplyCode.PRECONDITION_FAILED, "reply consumer cannot acknowledge");
+    const n = this.nextConsumerId++;
+    const tag = opts.consumerTag ?? `amq.ctag-${n}`;
+    if (this.consumers.has(tag) || this.replyAddress.has(tag)) throw new AmqpError(ReplyCode.NOT_ALLOWED, `consumer tag '${tag}' already in use`);
+    const address = `${DIRECT_REPLY_TO}.g${n}`;
+    this.replyConsumers.set(address, { tag, address, nextDeliveryTag: 1, onDelivery: opts.onDelivery });
+    this.replyAddress.set(tag, address);
+    return tag;
+  }
+
+  /**
    * The consumer goes away together with its channel: unacknowledged deliveries go
    * back to the queue (for quorum queues this counts as a failed delivery).
    */
   cancel(consumerTag: string): void {
+    const address = this.replyAddress.get(consumerTag);
+    if (address !== undefined) {
+      this.replyAddress.delete(consumerTag);
+      this.replyConsumers.delete(address);
+      return;
+    }
     const c = this.requireConsumer(consumerTag);
     this.consumers.delete(consumerTag);
     this.returnAll(c, "lost");
