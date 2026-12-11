@@ -1,7 +1,11 @@
 /** File download and upload without a server (works under file://). */
 
 export function downloadJson(filename: string, data: unknown): void {
-  const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: "application/json" });
+  downloadText(filename, `${JSON.stringify(data, null, 2)}\n`, "application/json");
+}
+
+export function downloadText(filename: string, text: string, type = "text/plain"): void {
+  const blob = new Blob([text], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

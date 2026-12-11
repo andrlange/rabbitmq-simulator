@@ -18,13 +18,15 @@ import { type NodeKind, type Point, type Scenario, nodeKind, siteOf } from "../.
 import { announce } from "../announce";
 import { useSim } from "../simStore";
 import { prefersReducedMotion } from "./animator";
-import { addNode, align, canConnect, connect, removeEdge, removeNode, select, update, useEditor } from "./editor";
+import { addNode, align, canConnect, connect, mark, removeEdge, removeNodes, select, update, useEditor } from "./editor";
 import { buildEdges } from "./graph";
 import { type TopoNode, nodeTypes } from "./nodes";
 import { PALETTE_MIME, paletteItem } from "./Palette";
 import { TubeEdge, type TubeEdgeType } from "./TubeEdge";
 
 /** Fit options; padding is in pixels in React Flow 13. The bottom leaves room for retry loops below the nodes. */
+/** Ctrl or ⌘ adds to the selection; Shift-drag draws a selection box. */
+const MULTI_KEYS = ["Meta", "Control"];
 const FIT = { padding: { top: 24, left: 24, right: 48, bottom: 72 }, maxZoom: 1.1 } as const;
 
 const edgeTypes = { tube: TubeEdge };
@@ -84,6 +86,7 @@ export function Canvas() {
   const flow = useReactFlow<TopoNode, TubeEdgeType>();
   const scenario = useEditor((s) => s.scenario);
   const selection = useEditor((s) => s.selection);
+  const marked = useEditor((s) => s.marked);
   const hits = useSim((s) => s.snap?.bindings);
   const [drag, setDrag] = useState<Record<string, Point>>({});
 
@@ -118,10 +121,10 @@ export function Canvas() {
       type: kind,
       data: {},
       position: drag[id] ?? scenario.layout[id] ?? { x: LAYOUT.x0 + (i % 4) * LAYOUT.colGap, y: LAYOUT.y0 + Math.floor(i / 4) * LAYOUT.rowGap },
-      selected: selection?.type === "node" && selection.id === id,
+      selected: (selection?.type === "node" && selection.id === id) || marked.includes(id),
       ariaLabel: `${t(`kind.${kind}`)} ${nodeName(scenario, id)}`,
     }));
-  }, [scenario, selection, drag, t]);
+  }, [scenario, selection, marked, drag, t]);
 
   const edges = useMemo<TubeEdgeType[]>(
     () => buildEdges(scenario).map((e) => ({
@@ -143,11 +146,7 @@ export function Canvas() {
       if (c.type === "position" && c.position) {
         moved[c.id] = c.position;
         if (!c.dragging) commit = true;
-      } else if (c.type === "select" && c.selected) select({ type: "node", id: c.id });
-      else if (c.type === "select" && !c.selected) {
-        const cur = useEditor.getState().selection;
-        if (cur?.type === "node" && cur.id === c.id) select(null);
-      }
+      } else if (c.type === "select") mark(c.id, c.selected);
     }
     if (Object.keys(moved).length === 0) return;
     if (commit) {
@@ -184,7 +183,7 @@ export function Canvas() {
   );
 
   const onDelete = useCallback(({ nodes: ns, edges: es }: { nodes: TopoNode[]; edges: TubeEdgeType[] }) => {
-    for (const n of ns) removeNode(n.id);
+    removeNodes(ns.map((n) => n.id));
     for (const e of es) if (ns.length === 0) removeEdge(e.id);
     announce(t("announce.deleted"));
   }, [t]);
@@ -236,8 +235,8 @@ export function Canvas() {
         onDragOver={onDragOver}
         onDrop={onDrop}
         deleteKeyCode={["Delete", "Backspace"]}
-        multiSelectionKeyCode={null}
-        selectionKeyCode={null}
+        multiSelectionKeyCode={MULTI_KEYS}
+        selectionKeyCode="Shift"
         minZoom={0.2}
         maxZoom={2}
         fitView

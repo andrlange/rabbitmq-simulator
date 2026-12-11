@@ -1,6 +1,7 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isTyping } from "../command/overlays";
 import { usePrefs } from "../prefs";
 import { useSim } from "../simStore";
 import { BottomPanel } from "./BottomPanel";
@@ -25,9 +26,6 @@ function useMedia(query: string): boolean {
   return match;
 }
 
-function isTyping(el: EventTarget | null): boolean {
-  return el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
-}
 
 function Notice() {
   const { t } = useTranslation();
@@ -68,7 +66,6 @@ function TopologyWorkspace() {
       const k = e.key.toLowerCase();
       if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
       else if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); redo(); }
-      else if (k === "k") { e.preventDefault(); openCatalog(); }
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
@@ -78,7 +75,7 @@ function TopologyWorkspace() {
   return (
     <div className={`topo${narrow ? " narrow" : ""}${showInspector && narrow ? " drawer-open" : ""}${mode === "list" ? " mode-list" : ""}`}>
       <div className="stagebar">
-        <button type="button" className="ctl primary" onClick={() => openCatalog()} aria-keyshortcuts="Control+K Meta+K">{t("catalog.open")}</button>
+        <button type="button" className="ctl primary" onClick={() => openCatalog()}>{t("catalog.open")}</button>
         <FileMenu />
         <span className="scn-name" title={name}>{name || t("scenario.untitled")}</span>
         <div className="seg" role="group" aria-label={t("topology.viewLabel")}>

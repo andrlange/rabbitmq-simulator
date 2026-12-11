@@ -33,7 +33,7 @@ import { type MessageView, type StreamView, formatHeaderValue } from "../../engi
 import { ClientConnection, QueuePlacement, SiteField } from "../cluster/Placement";
 import { InfoTip } from "../InfoTip";
 import { simSend, useSim } from "../simStore";
-import { addLink, align, canConnect, connect, linkKindsFor, removeEdge, removeNode, renameQueue, select, update, useEditor } from "./editor";
+import { addLink, align, canConnect, connect, linkKindsFor, removeEdge, removeNode, removeNodes, renameQueue, selectedNodes, select, update, useEditor } from "./editor";
 import { CheckField, KeyValueField, LinesField, NumberField, type Option, SelectField, TextField } from "./fields";
 import { useFormat } from "./format";
 import { gateReason } from "./gate";
@@ -1232,6 +1232,7 @@ export function Inspector({ onClose }: { onClose?: () => void }) {
   const { t } = useTranslation();
   const s = useEditor((st) => st.scenario);
   const sel = useEditor((st) => st.selection);
+  const marked = useEditor((st) => st.marked);
 
   let title = t("insp.title");
   let body: ReactNode = <ScenarioInspector s={s} />;
@@ -1264,6 +1265,12 @@ export function Inspector({ onClose }: { onClose?: () => void }) {
         {onClose && <button type="button" className="ctl icon small" onClick={onClose} aria-label={t("insp.close")}>×</button>}
       </div>
       <div className="insp-body">
+        {marked.length > 0 && (
+          <div className="insp-multi" role="status">
+            <p>{t("insp.multiSelected", { count: marked.length + 1 })}</p>
+            <button type="button" className="ctl small danger" onClick={() => removeNodes(selectedNodes())}>{t("insp.deleteAll", { count: marked.length + 1 })}</button>
+          </div>
+        )}
         {sel?.type === "node" && <ProblemsFor id={sel.id} />}
         {body}
         {removable !== null && (

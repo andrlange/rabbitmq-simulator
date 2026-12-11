@@ -117,3 +117,17 @@ select.ctl {
 .sv-facts dt { color: var(--ink-2); }
 .sv-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .sv .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Command palette */
+.dialog.cmdk { width: min(40rem, calc(100vw - 2rem)); margin-top: 12dvh; max-height: 70dvh; padding: 0.75rem; gap: 0.5rem; }
+.cmdk-input { width: 100%; font-size: 1rem; }
+.cmdk-list, .cmdk-list ul { list-style: none; margin: 0; padding: 0; }
+.cmdk-group { font-size: 0.8125rem; color: var(--ink-2); font-weight: 600; padding: 0.5rem 0.5rem 0.25rem; }
+.cmdk-item { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.4rem 0.5rem; border-radius: var(--r-ctl); cursor: pointer; min-height: 2.25rem; }
+.cmdk-item.active { background: var(--primary-soft); outline: 2px solid var(--focus); outline-offset: -2px; }
+.cmdk-item[aria-disabled="true"] { color: var(--ink-2); cursor: default; }
+.cmdk-note { font-size: 0.8125rem; color: var(--ink-2); }
+.cmdk-help { margin: 0; }
+kbd { font-family: var(--mono); font-size: 0.8125rem; padding: 0.05rem 0.35rem; border: 1px solid var(--line-strong); border-radius: 4px; white-space: nowrap; }
+.tbl.shortcuts { margin-bottom: 1rem; }
+.tbl.shortcuts td:first-child { width: 14rem; }

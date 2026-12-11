@@ -46,7 +46,8 @@ Early development. What works today:
   "open in the simulator" links to the demos, progress kept in the browser, and a
   presentation mode that turns every chapter into slides with speaker notes.
 - **Scenarios**: autosave in the browser (IndexedDB), named saves, import/export as JSON,
-  import/export of RabbitMQ `definitions.json`, and share links that carry the whole
+  import/export of RabbitMQ `definitions.json`, export as `rabbitmqadmin`/`rabbitmqctl` commands
+  and policy JSON, and share links that carry the whole
   scenario in the URL fragment (nothing is sent to a server).
 - **Simulation engine** (deterministic, fully tested): AMQP 0-9-1 routing with the
   direct, fanout, topic and headers exchanges, exchange-to-exchange bindings,
@@ -79,7 +80,9 @@ Early development. What works today:
 - **Several clusters side by side**: further clusters with their own nodes, connected only by shovels
   and federation over a WAN you can cut; `definitions.json` per cluster.
 - **App shell**: light, dark and system themes, six languages (EN, DE, ES, IT, FR, NL),
-  version selector, responsive layout down to phones.
+  version selector that shows what changes for the current scenario before switching,
+  command palette (Ctrl/⌘+K), keyboard shortcut overview (`?`), multi-select (Ctrl/⌘-click,
+  Shift-drag), responsive layout down to phones.
 - **Version guide**: what is new in each version from 3.5 to 4.4.
 
 Throughput, latency and memory figures are model values, not measurements of a real

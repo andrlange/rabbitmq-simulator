@@ -360,3 +360,5 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
   font-size: 0.8125rem; font-weight: 600; color: var(--ink-2);
 }
 .trace-site { display: inline-block; min-width: 6rem; margin-right: 0.5rem; color: var(--ink-2); font-weight: 600; }
+.insp-multi { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 0.75rem; margin-bottom: 0.75rem; border: 1px solid var(--line); border-radius: var(--r-ctl); }
+.insp-multi p { margin: 0; }

@@ -1,9 +1,10 @@
 /** Scenario file actions: new, import (scenario or definitions.json), export, share link. */
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toCommands, toPolicyJson } from "../../engine/commands";
 import { fromDefinitions, toDefinitions } from "../../engine/definitions";
 import { emptyScenario, parseScenario } from "../../engine/scenario";
-import { downloadJson, pickJsonFile, slug } from "../../persistence/files";
+import { downloadJson, downloadText, pickJsonFile, slug } from "../../persistence/files";
 import { encodeShare } from "../../persistence/share";
 import { announce } from "../announce";
 import { usePrefs } from "../prefs";
@@ -63,14 +64,24 @@ export function FileMenu() {
         <button type="button" onClick={() => void doImport()}>{t("file.import")}</button>
         <hr />
         <button type="button" onClick={() => { hide(); downloadJson(`${slug(current().name)}.rmqsim.json`, current()); }}>{t("file.exportScenario")}</button>
-        <button type="button" onClick={() => { hide(); downloadJson(`${slug(current().name)}.definitions.json`, toDefinitions(current())); }}>
-          {sites.length > 0 ? t("file.exportDefinitionsOf", { cluster: t("cluster.main") }) : t("file.exportDefinitions")}
-        </button>
-        {sites.map((x) => (
-          <button key={x.id} type="button" onClick={() => { hide(); downloadJson(`${slug(current().name)}.${slug(x.name)}.definitions.json`, toDefinitions(current(), x.id)); }}>
-            {t("file.exportDefinitionsOf", { cluster: x.name })}
-          </button>
-        ))}
+        {[{ id: null, name: t("cluster.main") }, ...sites].map((x) => {
+          const multi = sites.length > 0;
+          const base = x.id === null ? slug(current().name) : `${slug(current().name)}.${slug(x.name)}`;
+          return (
+            <Fragment key={x.id ?? "main"}>
+              {multi && <hr />}
+              <button type="button" onClick={() => { hide(); downloadJson(`${base}.definitions.json`, toDefinitions(current(), x.id)); }}>
+                {multi ? t("file.exportDefinitionsOf", { cluster: x.name }) : t("file.exportDefinitions")}
+              </button>
+              <button type="button" onClick={() => { hide(); downloadText(`${base}.commands.sh`, toCommands(current(), x.id), "text/x-shellscript"); }}>
+                {multi ? t("file.exportCommandsOf", { cluster: x.name }) : t("file.exportCommands")}
+              </button>
+              <button type="button" onClick={() => { hide(); downloadText(`${base}.policies.json`, toPolicyJson(current(), x.id), "application/json"); }}>
+                {multi ? t("file.exportPoliciesOf", { cluster: x.name }) : t("file.exportPolicies")}
+              </button>
+            </Fragment>
+          );
+        })}
         <hr />
         <button type="button" onClick={() => void share()}>{t("file.share")}</button>
       </div>

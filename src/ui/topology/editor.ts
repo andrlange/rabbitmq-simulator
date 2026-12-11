@@ -42,6 +42,8 @@ interface EditorState {
   loads: number;
   /** Counts "align" actions (the canvas resets to 100 % zoom on change). */
   aligns: number;
+  /** Further selected nodes (multi-select); the inspector shows `selection`. */
+  marked: string[];
 }
 
 export const useEditor = create<EditorState>(() => ({
@@ -52,6 +54,7 @@ export const useEditor = create<EditorState>(() => ({
   origin: null,
   loads: 0,
   aligns: 0,
+  marked: [],
 }));
 
 const get = (): EditorState => useEditor.getState();
@@ -59,7 +62,7 @@ const get = (): EditorState => useEditor.getState();
 export function loadScenario(scenario: Scenario, origin: string | null = null): void {
   const s = structuredClone(scenario);
   if (Object.keys(s.layout).length === 0) s.layout = autoLayout(s);
-  useEditor.setState((st) => ({ scenario: s, selection: null, past: [], future: [], origin, loads: st.loads + 1 }));
+  useEditor.setState((st) => ({ scenario: s, selection: null, marked: [], past: [], future: [], origin, loads: st.loads + 1 }));
 }
 
 /** Applies a change to a copy of the scenario. `history: false` for drags and version switches. */
@@ -78,14 +81,14 @@ export function undo(): void {
   const { past, scenario, future } = get();
   const prev = past.at(-1);
   if (!prev) return;
-  useEditor.setState({ scenario: prev, past: past.slice(0, -1), future: [scenario, ...future], selection: validSelection(prev, get().selection) });
+  useEditor.setState({ scenario: prev, past: past.slice(0, -1), future: [scenario, ...future], selection: validSelection(prev, get().selection), marked: [] });
 }
 
 export function redo(): void {
   const { past, scenario, future } = get();
   const next = future[0];
   if (!next) return;
-  useEditor.setState({ scenario: next, past: [...past, scenario], future: future.slice(1), selection: validSelection(next, get().selection) });
+  useEditor.setState({ scenario: next, past: [...past, scenario], future: future.slice(1), selection: validSelection(next, get().selection), marked: [] });
 }
 
 function validSelection(s: Scenario, sel: Selection): Selection {
@@ -94,7 +97,35 @@ function validSelection(s: Scenario, sel: Selection): Selection {
 }
 
 export function select(selection: Selection): void {
-  useEditor.setState({ selection });
+  useEditor.setState({ selection, marked: [] });
+}
+
+/** Adds a node to (or removes it from) a multi-selection; the last added one is inspected. */
+export function mark(id: string, on: boolean): void {
+  const { selection, marked } = get();
+  const primary = selection?.type === "node" ? selection.id : null;
+  const all = new Set([...marked, ...(primary !== null ? [primary] : [])]);
+  if (on) all.add(id);
+  else all.delete(id);
+  const nextPrimary = on ? id : primary === id ? ([...all].at(-1) ?? null) : primary;
+  all.delete(nextPrimary ?? "");
+  useEditor.setState({ selection: nextPrimary === null ? null : { type: "node", id: nextPrimary }, marked: [...all] });
+}
+
+/** Ids of every selected node. */
+export function selectedNodes(st: Pick<EditorState, "selection" | "marked"> = get()): string[] {
+  return [...(st.selection?.type === "node" ? [st.selection.id] : []), ...st.marked];
+}
+
+function nodeIds(s: Scenario): string[] {
+  return [...s.clients.producers, ...s.topology.exchanges, ...s.topology.queues, ...s.clients.consumers].map((x) => x.id);
+}
+
+/** Selects every node of the scenario. */
+export function selectAll(): void {
+  const ids = nodeIds(get().scenario);
+  const [first, ...rest] = ids;
+  useEditor.setState({ selection: first === undefined ? null : { type: "node", id: first }, marked: rest });
 }
 
 export function setVersion(v: Version): void {
@@ -152,7 +183,18 @@ export function addNode(kind: NodeKind, at: Point, queueType: QueueType = "class
 
 /** Removes a node and every reference to it. */
 export function removeNode(id: string): void {
-  update((d) => {
+  removeNodes([id]);
+}
+
+/** Removes nodes and every reference to them, as one undo step. */
+export function removeNodes(ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  update((d) => { for (const id of ids) removeFrom(d, id); });
+  select(null);
+}
+
+function removeFrom(d: Scenario, id: string): void {
+  {
     d.topology.exchanges = d.topology.exchanges.filter((x) => x.id !== id);
     d.topology.queues = d.topology.queues.filter((x) => x.id !== id);
     d.clients.producers = d.clients.producers.filter((x) => x.id !== id);
@@ -167,8 +209,7 @@ export function removeNode(id: string): void {
       if (c.subscribeTo === id) c.subscribeTo = null;
     }
     delete d.layout[id];
-  });
-  select(null);
+  }
 }
 
 /** Removes a connection: binding, or the reference behind a producer/consumer/dead-letter/alternate edge. */
@@ -188,7 +229,7 @@ export function removeEdge(edgeId: string): void {
 
 export function removeSelection(): void {
   const sel = get().selection;
-  if (sel?.type === "node") removeNode(sel.id);
+  if (sel?.type === "node") removeNodes(selectedNodes());
   else if (sel?.type === "edge") removeEdge(sel.id);
 }
 

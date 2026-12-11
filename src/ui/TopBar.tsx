@@ -1,14 +1,31 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { VERSIONS, isVersion } from "../engine/version";
+import { type Version, VERSIONS, isVersion } from "../engine/version";
+import { type VersionDiff, isEmptyDiff, versionDiff } from "../engine/versionDiff";
+import { announce } from "./announce";
 import { LANGUAGES, isLanguage } from "../i18n";
 import { IconTheme, Logo } from "./Icons";
 import { type Theme, usePrefs } from "./prefs";
+import { useEditor } from "./topology/editor";
+import { VersionDialog } from "./VersionDialog";
 
 const NEXT_THEME: Record<Theme, Theme> = { system: "light", light: "dark", dark: "system" };
 
 export function TopBar() {
   const { t } = useTranslation();
   const { version, language, theme, setVersion, setLanguage, setTheme } = usePrefs();
+  const scenario = useEditor((s) => s.scenario);
+  const [pending, setPending] = useState<{ to: Version; diff: VersionDiff } | null>(null);
+  const switchTo = (v: Version): void => {
+    setVersion(v);
+    announce(t("vdiff.switched", { version: v }));
+  };
+  const choose = (v: Version): void => {
+    if (v === version) return;
+    const diff = versionDiff(scenario, version, v);
+    if (isEmptyDiff(diff)) switchTo(v);
+    else setPending({ to: v, diff });
+  };
 
   return (
     <header className="topbar">
@@ -22,7 +39,7 @@ export function TopBar() {
         id="version"
         className="ctl strong"
         value={version}
-        onChange={(e) => isVersion(e.target.value) && setVersion(e.target.value)}
+        onChange={(e) => { if (isVersion(e.target.value)) choose(e.target.value); }}
       >
         {VERSIONS.toReversed().map((v) => (
           <option key={v} value={v}>RabbitMQ {v}</option>
@@ -48,6 +65,13 @@ export function TopBar() {
       >
         <IconTheme />
       </button>
+      {pending !== null && (
+        <VersionDialog
+          scenario={scenario} from={version} to={pending.to} diff={pending.diff}
+          onConfirm={() => { switchTo(pending.to); setPending(null); }}
+          onCancel={() => setPending(null)}
+        />
+      )}
     </header>
   );
 }

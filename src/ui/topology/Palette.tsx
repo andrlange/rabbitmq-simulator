@@ -32,7 +32,7 @@ export function paletteItem(key: string): PaletteItem | undefined {
   return PALETTE_ITEMS.find((i) => i.key === key);
 }
 
-const GATES: Partial<Record<string, "queue.quorum" | "queue.stream" | "stream.superStream">> = {
+export const PALETTE_GATES: Partial<Record<string, "queue.quorum" | "queue.stream" | "stream.superStream">> = {
   quorum: "queue.quorum", stream: "queue.stream", superStream: "stream.superStream",
 };
 
@@ -85,7 +85,7 @@ export function Palette({ onAdded }: { onAdded?: () => void }) {
     <div className="palette-list">
       <h2>{t("palette.title")}</h2>
       {PALETTE_ITEMS.map((item) => {
-        const gate = GATES[item.key];
+        const gate = PALETTE_GATES[item.key];
         const reason = gate !== undefined && !isAvailable(gate, version) ? gateReason(t, gate, version) : null;
         const name = t(`palette.item.${item.key}`);
         return (

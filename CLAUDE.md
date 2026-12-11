@@ -243,23 +243,23 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [x] Exclusive queues bound to the declaring connection (needs connections, see M1)
 
 ### Cross-cutting
-- **Version selector** (3.5 … 4.4). On change: diff dialog "what changes for this scenario?"
+- [x] **Version selector** (3.5 … 4.4). On change: diff dialog "what changes for this scenario?"
   (unavailable, removed, changed defaults). Unavailable options stay visible but disabled with a
   reason ("since 4.3" / "removed in 4.0").
-- **Version guide**: 3.5 → 4.4 with new features per version, filter by area. Source:
+- [x] **Version guide**: 3.5 → 4.4 with new features per version, filter by area. Source:
   `docs/rabbitmq-versions.md` → `src/data/releases.ts`. Only versions with genuinely new features.
-- **Import/export**: own versioned scenario format (JSON) **and** RabbitMQ `definitions.json`
+- [x] **Import/export**: own versioned scenario format (JSON) **and** RabbitMQ `definitions.json`
   (import from a real management export; export as definitions) for planning real clusters.
-- Export as `rabbitmqadmin` / `rabbitmqctl` commands and policy JSON.
-- Linter hints, e.g. "queue without consumers and without TTL grows forever",
+- [x] Export as `rabbitmqadmin` / `rabbitmqctl` commands and policy JSON.
+- [x] Linter hints, e.g. "queue without consumers and without TTL grows forever",
   "topic binding reaches no queue", "global QoS is deprecated".
 - [x] **Learning path** (`#/learn`): chapters in `src/data/learn/<lang>.ts` (identical structure in all six
   languages, enforced by a test), diagrams in `src/data/learn/diagrams.ts` (layers, capsule animation,
   text version), quizzes, demo links, progress in localStorage, presentation mode (`#/learn/<chapter>/slides/<n>`).
   New chapters: write EN first, then translate; technical terms stay English.
-- Training mode: tasks with goal conditions, checked automatically.
-- Undo/redo, multi-select, auto layout, command palette (Ctrl/⌘+K), shortcut overview.
-- Time travel: snapshots, jump to an event, replay with the same seed.
+- [ ] Training mode: tasks with goal conditions, checked automatically.
+- [x] Undo/redo, multi-select, auto layout, command palette (Ctrl/⌘+K), shortcut overview (`?`).
+- [ ] Time travel: snapshots, jump to an event, replay with the same seed.
 
 ---
 

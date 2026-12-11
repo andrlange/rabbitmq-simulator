@@ -12,6 +12,9 @@ import { VersionsView } from "./views/VersionsView";
 import { ClusterView } from "./cluster/ClusterView";
 import { ThroughputView } from "./views/ThroughputView";
 import { LearnView } from "./learn/LearnView";
+import { CommandPalette } from "./command/CommandPalette";
+import { ShortcutsDialog } from "./command/ShortcutsDialog";
+import { isTyping, openPalette, openShortcuts, useOverlays } from "./command/overlays";
 
 export function App() {
   const { t, i18n } = useTranslation();
@@ -25,6 +28,21 @@ export function App() {
   }, [theme]);
 
   useEffect(() => { void startSession(); }, []);
+
+  // Ctrl/⌘+K opens the command palette everywhere; "?" opens the shortcut overview.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        openPalette(!useOverlays.getState().palette);
+      } else if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping(e.target) && document.querySelector("dialog[open]") === null) {
+        e.preventDefault();
+        openShortcuts();
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -48,6 +66,8 @@ export function App() {
           </main>
         </div>
       </div>
+      <CommandPalette />
+      <ShortcutsDialog />
       <LiveRegion />
     </>
   );
