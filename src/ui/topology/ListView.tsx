@@ -28,7 +28,8 @@ export function ListView() {
   const s = useEditor((st) => st.scenario);
   const snap = useSim((st) => st.snap);
   const exName = (id: string | null): string =>
-    id === null ? t("insp.none") : id === DEFAULT_EXCHANGE_ID ? t("exchange.defaultName") : (s.topology.exchanges.find((x) => x.id === id)?.name ?? id);
+    id === null ? t("insp.none") : id === DEFAULT_EXCHANGE_ID ? t("exchange.defaultName")
+      : (s.topology.exchanges.find((x) => x.id === id)?.name ?? s.topology.queues.find((q) => q.id === id)?.name ?? id);
   const anyName = (id: string): string =>
     s.topology.queues.find((q) => q.id === id)?.name ?? s.topology.exchanges.find((e) => e.id === id)?.name ??
     s.clients.producers.find((p) => p.id === id)?.name ?? s.clients.consumers.find((c) => c.id === id)?.name ?? id;
@@ -77,6 +78,12 @@ export function ListView() {
             if (q.overflow !== null) args.push(`x-overflow=${q.overflow}`);
             if (q.maxPriority !== null) args.push(`x-max-priority=${q.maxPriority}`);
             if (q.deadLetterExchange !== null) args.push(`x-dead-letter-exchange=${exName(q.deadLetterExchange)}`);
+            if (q.type !== "classic") args.unshift(`x-queue-type=${q.type === "super-stream" ? "stream" : q.type}`);
+            if (q.type === "stream" || q.type === "super-stream") {
+              if (q.maxLengthBytes !== null) args.push(`x-max-length-bytes=${q.maxLengthBytes}`);
+              if (q.maxAge !== null) args.push(`x-max-age=${q.maxAge}`);
+              if (q.type === "super-stream") args.push(`partitions=${q.partitions.join("|")}`);
+            }
             return (
               <tr key={q.id}>
                 <th scope="row" className="mono">{q.name}</th>

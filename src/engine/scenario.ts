@@ -24,7 +24,7 @@ export interface ExchangeSpec {
   alternateExchange: string | null;
 }
 
-export const QUEUE_TYPES = ["classic", "quorum"] as const;
+export const QUEUE_TYPES = ["classic", "quorum", "stream", "super-stream"] as const;
 export type QueueType = (typeof QUEUE_TYPES)[number];
 
 export interface QueueSpec {
@@ -50,6 +50,14 @@ export interface QueueSpec {
   delayedRetry: { type: DelayedRetryType; min: number; max: number } | null;
   /** Quorum 4.3+: x-consumer-timeout in ms, or null for the broker default. */
   consumerTimeout: number | null;
+  /** Streams: x-max-age ("7D", "12h", …), or null. */
+  maxAge: string | null;
+  /** Streams: x-stream-max-segment-size-bytes, or null for the default (500 MB). */
+  maxSegmentSizeBytes: number | null;
+  /** Super streams: binding key of each partition, in partition order. */
+  partitions: string[];
+  /** Streams 4.4+: x-stream-initial-offset, or null. */
+  initialOffset: "first" | "last" | "next" | null;
   /** Arguments the editor has no field for (kept from imports). */
   extraArguments: Arguments;
 }
@@ -93,6 +101,10 @@ export interface ProducerSpec {
   confirms: boolean;
   /** Delay in ms: quorum queues 4.4+ hold the message until now + delay (x-opt-delivery-time). */
   delayMs: number | null;
+  /** Streams: x-stream-filter-value per message, used in turn (empty: none). */
+  filterValues: string[];
+  /** Super streams: hash the routing key (stream clients) or use it as the binding key. */
+  superStreamRouting: "hash" | "key";
 }
 
 export interface ConsumerSpec {
@@ -115,11 +127,27 @@ export interface ConsumerSpec {
   onFailure: FailureAction;
   /** Consumer priority (x-priority argument). */
   priority: number;
+  /** Streams: where a new consumer starts (x-stream-offset). */
+  offset: StreamOffset;
+  /** Absolute offset, or seconds of simulated time for "timestamp". */
+  offsetValue: number;
+  /** Streams: x-stream-filter values (empty: no filter). */
+  filters: string[];
+  /** Streams: x-stream-match-unfiltered. */
+  matchUnfiltered: boolean;
+  /** Streams (stream protocol): consumer name for single active consumer and offset tracking, or null. */
+  group: string | null;
+  singleActive: boolean;
+  /** Streams: store offsets on the broker and resume there after a restart. */
+  trackOffsets: boolean;
   /** Consumers can start cancelled and be switched on during the run. */
   active: boolean;
 }
 
 export const FAILURE_ACTIONS = ["requeue", "reject-requeue", "reject"] as const;
+/** "default": no x-stream-offset; the stream's x-stream-initial-offset (4.4) or next applies. */
+export const STREAM_OFFSETS = ["default", "first", "last", "next", "offset", "timestamp"] as const;
+export type StreamOffset = (typeof STREAM_OFFSETS)[number];
 export type FailureAction = (typeof FAILURE_ACTIONS)[number];
 
 export interface Point {
@@ -176,7 +204,8 @@ export function defaultQueue(id: string, name: string): QueueSpec {
   return {
     id, name, type: "classic", durable: true, messageTtl: null, maxLength: null, maxLengthBytes: null, overflow: null,
     maxPriority: null, deadLetterExchange: null, deadLetterRoutingKey: null, lazy: false, singleActiveConsumer: false,
-    deliveryLimit: null, deadLetterStrategy: "at-most-once", delayedRetry: null, consumerTimeout: null, extraArguments: {},
+    deliveryLimit: null, deadLetterStrategy: "at-most-once", delayedRetry: null, consumerTimeout: null,
+    maxAge: null, maxSegmentSizeBytes: null, partitions: ["0", "1", "2"], initialOffset: null, extraArguments: {},
   };
 }
 
@@ -184,6 +213,7 @@ export function defaultProducer(id: string, name: string): ProducerSpec {
   return {
     id, name, exchange: null, routingKeys: [""], pattern: "constant", rate: 1, burstSize: 10, burstIntervalMs: 5000,
     limit: null, bodySize: 1024, persistent: true, priority: null, expiration: null, headers: {}, mandatory: false, confirms: true, delayMs: null,
+    filterValues: [], superStreamRouting: "hash",
   };
 }
 
@@ -191,6 +221,7 @@ export function defaultConsumer(id: string, name: string): ConsumerSpec {
   return {
     id, name, queue: null, prefetch: 10, autoAck: false, processingMs: 500, processing: "fixed",
     failureRate: 0, onFailure: "requeue", priority: 0, active: true,
+    offset: "default", offsetValue: 0, filters: [], matchUnfiltered: false, group: null, singleActive: false, trackOffsets: false,
   };
 }
 
@@ -214,6 +245,7 @@ export function queueArguments(s: Scenario, q: QueueSpec): Arguments {
   }
   if (q.deadLetterRoutingKey !== null) args["x-dead-letter-routing-key"] = q.deadLetterRoutingKey;
   if (q.lazy) args["x-queue-mode"] = "lazy";
+  if (q.type === "stream" || q.type === "super-stream") return streamArguments(q);
   if (q.type !== "classic") args["x-queue-type"] = q.type;
   if (q.singleActiveConsumer) args["x-single-active-consumer"] = true;
   if (q.type === "quorum") {
@@ -227,6 +259,22 @@ export function queueArguments(s: Scenario, q: QueueSpec): Arguments {
     if (q.consumerTimeout !== null) args["x-consumer-timeout"] = q.consumerTimeout;
   }
   return args;
+}
+
+/** Arguments of a stream, or of each partition stream of a super stream. */
+export function streamArguments(q: QueueSpec): Arguments {
+  const args: Arguments = { ...q.extraArguments };
+  if (q.type === "stream") args["x-queue-type"] = "stream";
+  if (q.maxLengthBytes !== null) args["x-max-length-bytes"] = q.maxLengthBytes;
+  if (q.maxAge !== null) args["x-max-age"] = q.maxAge;
+  if (q.maxSegmentSizeBytes !== null) args["x-stream-max-segment-size-bytes"] = q.maxSegmentSizeBytes;
+  if (q.initialOffset !== null) args["x-stream-initial-offset"] = q.initialOffset;
+  return args;
+}
+
+/** Is this id a super stream (a valid producer target)? */
+export function isSuperStream(s: Scenario, id: string): boolean {
+  return s.topology.queues.some((q) => q.id === id && q.type === "super-stream");
 }
 
 /** Exchange declaration arguments as RabbitMQ sees them. */
@@ -273,6 +321,10 @@ const intOrNull = (o: Obj, k: string, min = 0): number | null => {
 };
 const strOrNull = (o: Obj, k: string): string | null => (typeof o[k] === "string" ? o[k] : null);
 const list = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
+const stringsOf = (v: unknown, d: string[]): string[] => {
+  if (!Array.isArray(v)) return d;
+  return v.filter((x): x is string => typeof x === "string" && x !== "");
+};
 
 function oneOf<T extends string>(v: unknown, options: readonly T[], d: T): T {
   return options.find((o) => o === v) ?? d;
@@ -332,6 +384,9 @@ export function parseScenario(input: unknown): ParseResult {
       deliveryLimit: intOrNull(o, "deliveryLimit", -1),
       deadLetterStrategy: o["deadLetterStrategy"] === "at-least-once" ? "at-least-once" : "at-most-once",
       delayedRetry: delayedRetryOf(o["delayedRetry"]), consumerTimeout: intOrNull(o, "consumerTimeout"),
+      maxAge: strOrNull(o, "maxAge"), maxSegmentSizeBytes: intOrNull(o, "maxSegmentSizeBytes", 1),
+      partitions: stringsOf(o["partitions"], ["0", "1", "2"]),
+      initialOffset: o["initialOffset"] === "first" || o["initialOffset"] === "last" || o["initialOffset"] === "next" ? o["initialOffset"] : null,
     });
   }
   const producers: ProducerSpec[] = [];
@@ -346,6 +401,7 @@ export function parseScenario(input: unknown): ParseResult {
       limit: intOrNull(o, "limit", 1), bodySize: Math.round(num(o, "bodySize", 1024, 0, 134217728)), persistent: bool(o, "persistent", true),
       priority: intOrNull(o, "priority"), expiration: intOrNull(o, "expiration"), headers: headersOf(o["headers"]),
       mandatory: bool(o, "mandatory", false), confirms: bool(o, "confirms", true), delayMs: intOrNull(o, "delayMs"),
+      filterValues: stringsOf(o["filterValues"], []), superStreamRouting: o["superStreamRouting"] === "key" ? "key" : "hash",
     });
   }
   const consumers: ConsumerSpec[] = [];
@@ -358,6 +414,9 @@ export function parseScenario(input: unknown): ParseResult {
       processing: o["processing"] === "exponential" ? "exponential" : "fixed", failureRate: num(o, "failureRate", 0, 0, 1),
       onFailure: oneOf(o["onFailure"], FAILURE_ACTIONS, "requeue"), priority: Math.trunc(num(o, "priority", 0, -2147483648, 2147483647)),
       active: bool(o, "active", true),
+      offset: oneOf(o["offset"], STREAM_OFFSETS, "default"), offsetValue: Math.trunc(num(o, "offsetValue", 0, 0)),
+      filters: stringsOf(o["filters"], []), matchUnfiltered: bool(o, "matchUnfiltered", false), group: strOrNull(o, "group"),
+      singleActive: bool(o, "singleActive", false), trackOffsets: bool(o, "trackOffsets", false),
     });
   }
 
@@ -366,7 +425,8 @@ export function parseScenario(input: unknown): ParseResult {
   const exOrDefault = (id: string | null): string | null => (id !== null && (id === DEFAULT_EXCHANGE_ID || exIds.has(id)) ? id : null);
   for (const x of exchanges) if (x.alternateExchange !== null && !exIds.has(x.alternateExchange)) x.alternateExchange = null;
   for (const q of queues) q.deadLetterExchange = exOrDefault(q.deadLetterExchange);
-  for (const p of producers) p.exchange = exOrDefault(p.exchange);
+  const superIds = new Set(queues.filter((q) => q.type === "super-stream").map((q) => q.id));
+  for (const p of producers) p.exchange = p.exchange !== null && superIds.has(p.exchange) ? p.exchange : exOrDefault(p.exchange);
   for (const c of consumers) if (c.queue !== null && !qIds.has(c.queue)) c.queue = null;
 
   const bindings: BindingSpec[] = [];

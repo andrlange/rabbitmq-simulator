@@ -81,7 +81,7 @@
 .n-label { display: grid; justify-items: center; text-align: center; }
 
 .n-queue { width: 14.5rem; display: grid; gap: 0.25rem; }
-.n-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.n-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; padding-right: 1rem; }
 .n-tag { font-size: 0.75rem; font-weight: 600; color: var(--classic); }
 .q-tube { position: relative; height: 2.5rem; border: 2px solid var(--classic); border-radius: 999px; background: var(--raised); }
 .q-fill { position: absolute; inset: 0.4rem 0.75rem; display: flex; flex-direction: row-reverse; align-items: center; gap: 3px; overflow: hidden; }
@@ -282,6 +282,10 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
 .info-pop p { margin: 0; font-size: 0.875rem; line-height: 1.45; }
 .pitem-row { display: flex; align-items: center; gap: 0.125rem; }
 .pitem-row .pitem { flex: 1; min-width: 0; }
+/* The (i) button keeps its own column: long names wrap instead of running under it. */
+.pitem > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pitem-row > .info-btn, .label-row > .info-btn, .insp-head > .info-btn { flex: none; }
+.label-row > label, .label-row > h3 { min-width: 0; overflow-wrap: anywhere; }
 .pitem:disabled { cursor: not-allowed; opacity: 0.6; }
 .list-add .pitem-row .pitem { width: auto; }
 .stagebar .ctl svg + .lbl { margin-left: 0.375rem; }
@@ -298,3 +302,26 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
 .n.sel.n-queue.quorum .q-tube { border-color: var(--primary); }
 .q-cap.delayed { opacity: 0.45; }
 .react-flow__controls-button.ctl-align svg { fill: none; max-width: 14px; max-height: 14px; }
+
+/* ----------------------------------------------------------------- streams */
+/* A stream is a log band: ticks per offset, segment dividers, cursors below. */
+.n-stream .n-tag { color: var(--stream); }
+.s-body { position: relative; display: grid; gap: 0.375rem; padding: 0.375rem 0.5rem; border: 2px solid var(--stream); border-radius: 4px; background: var(--raised); }
+.n.sel.n-stream .s-body { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+.s-wrap { display: grid; grid-template-columns: auto 1fr; column-gap: 0.375rem; align-items: center; }
+.s-wrap > .s-band, .s-wrap > .s-cursors { grid-column: 2; }
+.s-part { grid-row: 1; font-size: 0.6875rem; color: var(--ink-2); }
+.s-band { position: relative; display: flex; gap: 2px; height: 1rem; align-items: stretch; }
+.s-cell { flex: 1; min-width: 0; border-radius: 1px; background: var(--line); }
+.s-cell.on { background: var(--msg); }
+.s-cell.seg { margin-left: 3px; box-shadow: -3px 0 0 0 var(--raised), -4px 0 0 0 var(--ink-2); }
+.s-boundary { position: absolute; left: -4px; top: -3px; bottom: -3px; width: 2px; background: var(--danger); }
+.s-cursors { position: relative; height: 0.875rem; }
+.s-cursor { position: absolute; top: 0; transform: translateX(-50%); font-family: var(--mono); font-size: 0.625rem; line-height: 1; color: var(--ink); }
+.s-cursor::before { content: ""; display: block; margin: 0 auto 1px; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-bottom: 5px solid var(--ink); }
+.s-cursor.behind { color: var(--danger); }
+.s-cursor.behind::before { border-bottom-color: var(--danger); }
+@media (forced-colors: active) {
+  .s-cell, .s-cell.on { forced-color-adjust: none; }
+  .s-body { border-color: CanvasText; }
+}

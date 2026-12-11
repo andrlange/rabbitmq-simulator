@@ -2,12 +2,11 @@ import { BaseEdge, type Edge, EdgeLabelRenderer, type EdgeProps, getBezierPath }
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import type { Pulse } from "../../engine/simulation";
 import { onPulse } from "../simStore";
-import { animateAlong, prefersReducedMotion } from "./animator";
+import { CAPSULE_DURATION, animateAlong, prefersReducedMotion } from "./animator";
 import type { EdgeVariant } from "./graph";
 
 export type TubeEdgeType = Edge<{ variant: EdgeVariant; label: string | null; hits: number | null }, "tube">;
 
-const DURATION = 650;
 /** How far a backwards tube dips below its two ends. */
 const LOOP_DEPTH = 130;
 
@@ -36,7 +35,7 @@ function Capsule({ pathRef, id, kind, onDone }: { pathRef: RefObject<SVGPathElem
   useEffect(() => {
     const path = pathRef.current;
     if (!path || !ref.current) { onDone(id); return undefined; }
-    return animateAlong(path, ref.current, DURATION, () => onDone(id));
+    return animateAlong(path, ref.current, CAPSULE_DURATION, () => onDone(id));
   }, [pathRef, id, onDone]);
   return (
     <g ref={ref} className={`capsule ${kind}`} visibility="hidden">

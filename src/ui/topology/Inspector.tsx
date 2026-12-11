@@ -1,5 +1,6 @@
 /** Properties of the selected element; every option is version-gated with a visible reason. */
 import { type ReactNode, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { featureStatus, isAvailable } from "../../engine/features";
 import type { ExchangeType } from "../../engine/model";
@@ -15,8 +16,11 @@ import {
   type QueueSpec,
   type QueueType,
   type Scenario,
+  STREAM_OFFSETS,
+  type StreamOffset,
+  isSuperStream,
 } from "../../engine/scenario";
-import { type MessageView, formatHeaderValue } from "../../engine/simulation";
+import { type MessageView, type StreamView, formatHeaderValue } from "../../engine/simulation";
 import { InfoTip } from "../InfoTip";
 import { simSend, useSim } from "../simStore";
 import { align, removeEdge, removeNode, renameQueue, select, update, useEditor } from "./editor";
@@ -62,12 +66,47 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function exchangeOptions(t: (k: string) => string, s: Scenario, opts: { none?: boolean; defaultEx?: boolean; exclude?: string }): Array<Option<string>> {
+function exchangeOptions(
+  t: TFunction, s: Scenario, opts: { none?: boolean; defaultEx?: boolean; exclude?: string; superStreams?: boolean },
+): Array<Option<string>> {
   const out: Array<Option<string>> = [];
   if (opts.none) out.push({ value: NONE, label: t("insp.none") });
   if (opts.defaultEx) out.push({ value: DEFAULT_EXCHANGE_ID, label: t("exchange.defaultName") });
   for (const x of s.topology.exchanges) if (x.id !== opts.exclude) out.push({ value: x.id, label: x.name || x.id });
+  if (opts.superStreams) {
+    for (const q of s.topology.queues) if (q.type === "super-stream") out.push({ value: q.id, label: t("insp.superStreamTarget", { name: q.name || q.id }) });
+  }
   return out;
+}
+
+const isStreamType = (type: QueueType): boolean => type === "stream" || type === "super-stream";
+
+function queueTypeOptions(t: TFunction, v: Scenario["rabbitmqVersion"]): Array<Option<QueueType>> {
+  return [
+    { value: "classic", label: t("queueType.classic") },
+    { value: "quorum", label: t("queueType.quorum"), disabledReason: gateReason(t, "queue.quorum", v) },
+    { value: "stream", label: t("queueType.stream"), disabledReason: gateReason(t, "queue.stream", v) },
+    { value: "super-stream", label: t("queueType.super-stream"), disabledReason: gateReason(t, "stream.superStream", v) },
+  ];
+}
+
+/** Changes the type and drops what the new type does not support. */
+function changeQueueType(e: QueueSpec, o: QueueType, s: Scenario): void {
+  const wasSuper = e.type === "super-stream";
+  e.type = o;
+  if (o !== "classic") { e.durable = true; e.lazy = false; }
+  if (o === "quorum") { if (e.overflow === "reject-publish-dlx") e.overflow = null; e.maxPriority = null; }
+  if (isStreamType(o)) {
+    e.messageTtl = null; e.maxLength = null; e.overflow = null; e.maxPriority = null; e.deadLetterExchange = null; e.deadLetterRoutingKey = null;
+    e.singleActiveConsumer = false; e.deliveryLimit = null; e.delayedRetry = null; e.consumerTimeout = null; e.deadLetterStrategy = "at-most-once";
+  } else { e.maxAge = null; e.maxSegmentSizeBytes = null; }
+  // Only super streams are producer targets; bindings and dead-letter targets cannot point at one.
+  if (o === "super-stream") {
+    s.topology.bindings = s.topology.bindings.filter((b) => b.destination !== e.id);
+    for (const q of s.topology.queues) if (q.deadLetterExchange === e.id) q.deadLetterExchange = null;
+  } else if (wasSuper) {
+    for (const p of s.clients.producers) if (p.exchange === e.id) p.exchange = null;
+  }
 }
 
 // ------------------------------------------------------------------- exchange
@@ -125,7 +164,7 @@ function MessageList({ queueId, messages }: { queueId: string; messages: Message
       {messages.map((m) => (
         <li key={m.id}>
           <button type="button" className="link" onClick={() => select({ type: "message", queueId, messageId: m.id })}>
-            <span className="mono">#{m.id}</span> <code>{m.routingKey === "" ? '""' : m.routingKey}</code>
+            <span className="mono">{m.offset !== null ? `@${m.offset}` : `#${m.id}`}</span> <code>{m.routingKey === "" ? '""' : m.routingKey}</code>
             {m.priority > 0 && <span className="muted"> {t("insp.priorityN", { n: m.priority })}</span>}
             {m.redelivered && <span className="muted"> {t("insp.redelivered")}</span>}
             {m.deliveryCount > 0 && <span className="muted"> {t("insp.deliveryCountN", { n: m.deliveryCount })}</span>}
@@ -154,10 +193,7 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
       disabledReason: quorum ? t("gate.notForType", { type: "quorum" }) : gateReason(t, "queue.overflow.rejectPublishDlx", v),
     },
   ];
-  const typeOptions: Array<Option<QueueType>> = [
-    { value: "classic", label: t("queueType.classic") },
-    { value: "quorum", label: t("queueType.quorum"), disabledReason: gateReason(t, "queue.quorum", v) },
-  ];
+  const typeOptions = queueTypeOptions(t, v);
   const lazyStatus = featureStatus("queue.classic.lazyMode", v);
   const lazyHint = lazyStatus === "unavailable" ? t("gate.since", { version: "3.6" }) : lazyStatus === "removed" ? t("gate.noEffect", { version: "3.12" }) : t("insp.lazyHint");
   const ttlGate = quorum ? gateReason(t, "qq.messageTtl", v) : null;
@@ -196,10 +232,7 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
         <TextField label={t("insp.name")} hint={t("insp.queueNameHint")} value={q.name} mono onCommit={(n) => renameQueue(q.id, n)} />
         <SelectField
           label={t("insp.queueType")} info={`queue.${q.type}`} value={q.type} options={typeOptions}
-          onChange={(o) => set((e) => {
-            e.type = o;
-            if (o === "quorum") { e.durable = true; e.lazy = false; if (e.overflow === "reject-publish-dlx") e.overflow = null; e.maxPriority = null; }
-          })}
+          onChange={(o) => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) changeQueueType(e, o, d); })}
         />
         <CheckField label={t("insp.durable")} info="durable" checked={q.durable} disabled={quorum} hint={quorum ? t("insp.quorumDurable") : undefined} onChange={(b) => set((e) => { e.durable = b; })} />
         <NumberField
@@ -279,6 +312,106 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
   );
 }
 
+// -------------------------------------------------------------------- streams
+
+function StreamFacts({ st }: { st: StreamView }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  return (
+    <dl className="stats">
+      <Stat label={t("metrics.firstOffset")} value={f.num(st.first)} />
+      <Stat label={t("metrics.nextOffset")} value={f.num(st.next)} />
+      <Stat label={t("metrics.messages")} value={f.num(st.messages)} />
+      <Stat label={t("metrics.size")} value={f.bytes(st.bytes)} />
+      <Stat label={t("metrics.segments")} value={f.num(st.segments.length)} />
+      <Stat label={t("metrics.chunks")} value={f.num(st.chunks)} />
+    </dl>
+  );
+}
+
+function StreamInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const v = s.rabbitmqVersion;
+  const view = useSim((st) => st.snap?.queues[q.id]);
+  const rate = useSim((st) => st.rates[q.id]);
+  const set = (fn: (e: QueueSpec) => void): void => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) fn(e); });
+  const superStream = q.type === "super-stream";
+  const extra = Object.entries(q.extraArguments);
+  const streams = view?.streams ?? [];
+  const consumerName = (id: string): string => s.clients.consumers.find((c) => c.id === id)?.name ?? id;
+  return (
+    <>
+      <Section title={t("insp.live")}>
+        <dl className="stats">
+          <Stat label={t("metrics.inRate")} value={f.rate(rate?.in ?? 0)} />
+          <Stat label={t("metrics.outRate")} value={f.rate(rate?.out ?? 0)} />
+          <Stat label={t("metrics.unacked")} value={f.num(view?.unacked ?? 0)} />
+          <Stat label={t("metrics.retained")} value={f.num(view?.dropped ?? 0)} />
+        </dl>
+        {streams.map((st) => (
+          <div key={st.name} className="stream-facts">
+            {superStream && <h4 className="mono">{st.name}</h4>}
+            <StreamFacts st={st} />
+            {Object.keys(st.cursors).length > 0 && (
+              <ul className="kv">
+                {Object.entries(st.cursors).map(([id, at]) => <li key={id}>{t("insp.cursorAt", { name: consumerName(id), offset: f.num(at) })}</li>)}
+              </ul>
+            )}
+            {Object.keys(st.stored).length > 0 && (
+              <ul className="kv">
+                {Object.entries(st.stored).map(([name, at]) => <li key={name}>{t("insp.storedOffset", { name, offset: f.num(at) })}</li>)}
+              </ul>
+            )}
+          </div>
+        ))}
+        {!superStream && (
+          <>
+            <h4>{t("insp.lastMessages")}</h4>
+            <MessageList queueId={q.id} messages={view?.messages ?? []} />
+          </>
+        )}
+      </Section>
+      <Section title={t("insp.settings")}>
+        <TextField label={t("insp.name")} hint={t("insp.streamNameHint")} value={q.name} mono onCommit={(n) => renameQueue(q.id, n)} />
+        <SelectField
+          label={t("insp.queueType")} info={`queue.${q.type}`} value={q.type} options={queueTypeOptions(t, v)}
+          onChange={(o) => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) changeQueueType(e, o, d); })}
+        />
+        {superStream && (
+          <LinesField
+            label={t("insp.partitions")} info="partitions" hint={t("insp.partitionsHint")} value={q.partitions}
+            onCommit={(keys) => set((e) => { const clean = [...new Set(keys.filter((k) => k !== ""))]; e.partitions = clean.length > 0 ? clean : ["0"]; })}
+          />
+        )}
+        <NumberField
+          label={t("insp.maxLengthBytes")} info="streamRetention" unit="B" nullable placeholder={t("insp.unlimited")} value={q.maxLengthBytes}
+          onCommit={(n) => set((e) => { e.maxLengthBytes = n; })}
+        />
+        <TextField
+          label={t("insp.maxAge")} info="streamRetention" mono hint={t("insp.maxAgeHint")} value={q.maxAge ?? ""}
+          onCommit={(a) => set((e) => { e.maxAge = a.trim() === "" ? null : a.trim(); })}
+        />
+        <SelectField
+          label={t("insp.initialOffset")} info="streamOffset" value={q.initialOffset ?? NONE}
+          disabled={gateReason(t, "stream.initialOffset", v) !== null} hint={gateReason(t, "stream.initialOffset", v) ?? t("insp.initialOffsetHint")}
+          options={[{ value: NONE, label: t("insp.none") }, { value: "first", label: "first" }, { value: "last", label: "last" }, { value: "next", label: "next" }]}
+          onChange={(o) => set((e) => { e.initialOffset = o === "first" || o === "last" || o === "next" ? o : null; })}
+        />
+        <NumberField
+          label={t("insp.segmentSize")} info="segment" unit="B" nullable placeholder={t("insp.defaultIs", { value: f.bytes(500_000_000) })}
+          value={q.maxSegmentSizeBytes} onCommit={(n) => set((e) => { e.maxSegmentSizeBytes = n; })}
+        />
+      </Section>
+      {extra.length > 0 && (
+        <Section title={t("insp.extraArguments")}>
+          <ul className="mono kv">{extra.map(([k, a]) => <li key={k}>{k}={formatHeaderValue(a)}</li>)}</ul>
+        </Section>
+      )}
+    </>
+  );
+}
+
 // ------------------------------------------------------------------- producer
 
 function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
@@ -287,6 +420,8 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
   const view = useSim((st) => st.snap?.producers[p.id]);
   const set = (fn: (e: ProducerSpec) => void): void => update((d) => { const e = d.clients.producers.find((y) => y.id === p.id); if (e) fn(e); });
   const patternOptions: Array<Option<ProducerPattern>> = PRODUCER_PATTERNS.map((v) => ({ value: v, label: t(`producer.pattern.${v}`) }));
+  const toSuper = p.exchange !== null && isSuperStream(s, p.exchange);
+  const filterGate = gateReason(t, "stream.filter.bloom", s.rabbitmqVersion);
   return (
     <>
       <Section title={t("insp.live")}>
@@ -303,11 +438,19 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
       <Section title={t("insp.settings")}>
         <TextField label={t("insp.name")} value={p.name} onCommit={(v) => set((e) => { e.name = v; })} />
         <SelectField
-          label={t("insp.publishTo")} info="publishTo" value={p.exchange ?? NONE} options={exchangeOptions(t, s, { none: true, defaultEx: true })}
+          label={t("insp.publishTo")} info="publishTo" value={p.exchange ?? NONE} options={exchangeOptions(t, s, { none: true, defaultEx: true, superStreams: true })}
           onChange={(v) => set((e) => { e.exchange = v === NONE ? null : v; })}
         />
+        {toSuper && (
+          <SelectField
+            label={t("insp.superStreamRouting")} info="superStreamRouting" value={p.superStreamRouting}
+            options={[{ value: "hash", label: t("insp.routingHash") }, { value: "key", label: t("insp.routingKey") }]}
+            onChange={(v) => set((e) => { e.superStreamRouting = v; })}
+          />
+        )}
         <LinesField
-          label={t("insp.routingKeys")} hint={p.exchange === DEFAULT_EXCHANGE_ID ? t("insp.routingKeysDefault") : t("insp.routingKeysHint")} value={p.routingKeys}
+          label={t("insp.routingKeys")} value={p.routingKeys}
+          hint={p.exchange === DEFAULT_EXCHANGE_ID ? t("insp.routingKeysDefault") : toSuper ? t(`insp.routingKeysSuper.${p.superStreamRouting}`) : t("insp.routingKeysHint")}
           onCommit={(v) => set((e) => { const keys = v.filter((k, i) => k !== "" || i === 0); e.routingKeys = keys.length > 0 ? keys : [""]; })}
         />
         <SelectField label={t("insp.pattern")} info="pattern" value={p.pattern} options={patternOptions} onChange={(v) => set((e) => { e.pattern = v; })} />
@@ -334,6 +477,10 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
         <KeyValueField label={t("insp.headers")} hint={t("insp.headersHint")} value={p.headers} onCommit={(v) => set((e) => { e.headers = v; })} />
         <CheckField label={t("insp.mandatory")} info="mandatory" hint={t("insp.mandatoryHint")} checked={p.mandatory} onChange={(v) => set((e) => { e.mandatory = v; })} />
         <CheckField label={t("insp.confirms")} info="confirms" checked={p.confirms} onChange={(v) => set((e) => { e.confirms = v; })} />
+        <LinesField
+          label={t("insp.filterValues")} info="streamFilter" value={p.filterValues} disabled={filterGate !== null}
+          hint={filterGate ?? t("insp.filterValuesHint")} onCommit={(v) => set((e) => { e.filterValues = v.filter((x) => x !== ""); })}
+        />
       </Section>
     </>
   );
@@ -347,10 +494,17 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
   const view = useSim((st) => st.snap?.consumers[c.id]);
   const set = (fn: (e: ConsumerSpec) => void): void => update((d) => { const e = d.clients.consumers.find((y) => y.id === c.id); if (e) fn(e); });
   const active = view?.active ?? c.active;
+  const target = s.topology.queues.find((q) => q.id === c.queue);
+  const stream = target !== undefined && isStreamType(target.type);
+  const version = s.rabbitmqVersion;
+  const filterGate = gateReason(t, "stream.filter.bloom", version);
+  const sacGate = gateReason(t, "stream.singleActiveConsumer", version);
+  const offsetOptions: Array<Option<StreamOffset>> = STREAM_OFFSETS.map((o) => ({ value: o, label: t(`offset.${o}`) }));
   return (
     <>
       <Section title={t("insp.live")}>
         <dl className="stats">
+          {stream && <Stat label={t("metrics.filteredOut")} value={f.num(view?.filteredOut ?? 0)} />}
           <Stat label={t("metrics.delivered")} value={f.num(view?.delivered ?? 0)} />
           <Stat label={t("metrics.acked")} value={f.num(view?.acked ?? 0)} />
           <Stat label={t("metrics.requeued")} value={f.num(view?.requeued ?? 0)} />
@@ -393,6 +547,41 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
         />
         <CheckField label={t("insp.startActive")} checked={c.active} onChange={(v) => set((e) => { e.active = v; })} />
       </Section>
+      {stream && (
+        <Section title={t("insp.streamConsumer")} info="streamConsumer">
+          {(c.autoAck || c.prefetch === 0) && <p className="note">{t("insp.streamNeedsAck")}</p>}
+          <SelectField
+            label={t("insp.offset")} info="streamOffset" value={c.offset} options={offsetOptions}
+            onChange={(o) => set((e) => { e.offset = o; })}
+          />
+          {(c.offset === "offset" || c.offset === "timestamp") && (
+            <NumberField
+              label={c.offset === "offset" ? t("insp.offsetValue") : t("insp.offsetTimestamp")} unit={c.offset === "timestamp" ? "s" : undefined}
+              value={c.offsetValue} onCommit={(n) => set((e) => { e.offsetValue = n ?? 0; })}
+            />
+          )}
+          <LinesField
+            label={t("insp.filters")} info="streamFilter" value={c.filters} disabled={filterGate !== null}
+            hint={filterGate ?? t("insp.filtersHint")} onCommit={(x) => set((e) => { e.filters = x.filter((y) => y !== ""); })}
+          />
+          <CheckField
+            label={t("insp.matchUnfiltered")} checked={c.matchUnfiltered} disabled={filterGate !== null || c.filters.length === 0}
+            onChange={(b) => set((e) => { e.matchUnfiltered = b; })}
+          />
+          <TextField
+            label={t("insp.consumerName")} info="streamConsumerName" mono hint={t("insp.consumerNameHint")} value={c.group ?? ""}
+            onCommit={(n) => set((e) => { e.group = n.trim() === "" ? null : n.trim(); })}
+          />
+          <CheckField
+            label={t("insp.singleActiveConsumer")} info="sac" checked={c.singleActive} disabled={sacGate !== null || c.group === null}
+            hint={sacGate ?? t("insp.streamSacHint")} onChange={(b) => set((e) => { e.singleActive = b; })}
+          />
+          <CheckField
+            label={t("insp.trackOffsets")} info="offsetTracking" checked={c.trackOffsets} disabled={c.group === null}
+            hint={t("insp.trackOffsetsHint")} onChange={(b) => set((e) => { e.trackOffsets = b; })}
+          />
+        </Section>
+      )}
     </>
   );
 }
@@ -520,7 +709,7 @@ export function Inspector({ onClose }: { onClose?: () => void }) {
     const c = s.clients.consumers.find((e) => e.id === sel.id);
     removable = sel.id;
     if (x) { title = `${t("kind.exchange")} ${x.name}`; info = ["exchange", t("kind.exchange")]; body = <ExchangeInspector key={x.id} x={x} s={s} />; }
-    else if (q) { title = `${t(`queueType.${q.type}`)} ${q.name}`; info = [`queue.${q.type}`, t(`queueType.${q.type}`)]; body = <QueueInspector key={q.id} q={q} s={s} />; }
+    else if (q) { title = `${t(`queueType.${q.type}`)} ${q.name}`; info = [`queue.${q.type}`, t(`queueType.${q.type}`)]; body = isStreamType(q.type) ? <StreamInspector key={q.id} q={q} s={s} /> : <QueueInspector key={q.id} q={q} s={s} />; }
     else if (p) { title = `${t("kind.producer")} ${p.name}`; info = ["producer", t("kind.producer")]; body = <ProducerInspector key={p.id} p={p} s={s} />; }
     else if (c) { title = `${t("kind.consumer")} ${c.name}`; info = ["consumer", t("kind.consumer")]; body = <ConsumerInspector key={c.id} c={c} s={s} />; }
     else removable = null;

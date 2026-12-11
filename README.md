@@ -19,12 +19,14 @@ Early development. What works today:
   node, binding and message; undo/redo; automatic layout.
 - **Live simulation** in a Web Worker: producers with constant, random (Poisson) or burst
   rates, consumers with prefetch, processing time and failure rate. Messages travel as
-  capsules through the tubes; an event trace, queue metrics and a problems list
+  capsules through the tubes, hop by hop; streams appear as a log band with offsets,
+  segments, the retention boundary and consumer cursors; an event trace, queue metrics and a problems list
   (lint hints and version warnings) sit below the canvas.
 - **Demo catalog**: 21 ready-made queueing scenarios (work queue, pub/sub, routing,
   topics, headers, retry with dead lettering, alternate exchange, overflow, priorities,
   TTL, prefetch, auto-ack, exchange-to-exchange, mandatory, consumer priority, single
-  active consumer, poison messages, classic vs. quorum, quorum priorities, delayed retry).
+  active consumer, poison messages, classic vs. quorum, quorum priorities, delayed retry)
+  and 4 streaming scenarios (replay, retention, super stream, filtering).
 - **Info buttons**: every component and option has an (i) button with a short explanation.
 - **Scenarios**: autosave in the browser (IndexedDB), named saves, import/export as JSON,
   import/export of RabbitMQ `definitions.json`, and share links that carry the whole
@@ -36,8 +38,11 @@ Early development. What works today:
   per-queue TTL, priorities, dead lettering with `x-death`, prefetch, ack/nack/reject
   and requeue. Quorum queues add delivery limits, poison-message handling, at-least-once
   dead lettering, two-level and 32-level priorities, delayed retry and delayed messages;
-  consumers support priorities, single active consumer and consumer timeouts. All of
-  these are gated by the selected RabbitMQ version.
+  consumers support priorities, single active consumer and consumer timeouts.
+  Streams are append-only logs with chunks, segments and retention by size or age;
+  consumers start at first, last, next, an offset or a timestamp, can filter by value,
+  track offsets on the broker and use single active consumer; super streams partition
+  by murmur3 hash or key. All of these are gated by the selected RabbitMQ version.
 - **App shell**: light, dark and system themes, six languages (EN, DE, ES, IT, FR, NL),
   version selector, responsive layout down to phones.
 - **Version guide**: what is new in each version from 3.5 to 4.4.
@@ -45,7 +50,7 @@ Early development. What works today:
 Throughput, latency and memory figures are model values, not measurements of a real
 broker.
 
-Next up: quorum queues, then streams, protocols and cluster simulation. See
+Next up: protocols and plugins, then the cluster simulation. See
 [CLAUDE.md](CLAUDE.md) for the full scope and milestones.
 
 The [design mock](mocks/index.html) shows where the UI is heading.

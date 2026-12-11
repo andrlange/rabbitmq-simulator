@@ -392,28 +392,62 @@ export const CATALOG: CatalogEntry[] = [
 
   // ------------------------------------------------------------ streaming
   {
-    id: "stream-replay", area: "streams", requires: ["queue.stream"], plannedFor: 3,
+    id: "stream-replay", area: "streams", requires: ["queue.stream"],
     title: { en: "Stream with replay", de: "Stream mit Replay" },
-    summary: { en: "An append-only log; consumers start at first, last, next or an offset.", de: "Ein Append-only-Log; Consumer starten bei first, last, next oder einem Offset." },
-    watch: { en: "Several consumers read the same messages at their own pace.", de: "Mehrere Consumer lesen dieselben Nachrichten im eigenen Tempo." },
+    summary: { en: "An append-only log; consumers start at next, first or an absolute offset.", de: "Ein Append-only-Log; Consumer starten bei next, first oder einem absoluten Offset." },
+    watch: { en: "Acks do not remove anything. Start the stopped replay consumer: it reads the whole log from offset 0.", de: "Acks entfernen nichts. Starte den gestoppten Replay-Consumer: Er liest das ganze Log ab Offset 0." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Stream with replay");
+      const st = b.queue("events", { type: "stream" });
+      b.producerTo("event-source", st, { rate: 2 });
+      b.consumer("live-dashboard", st, { prefetch: 20, processingMs: 100, offset: "next" });
+      b.consumer("audit-from-10", st, { prefetch: 20, processingMs: 100, offset: "offset", offsetValue: 10 });
+      b.consumer("replay", st, { prefetch: 20, processingMs: 50, offset: "first", active: false });
+      return b.done();
+    },
   },
   {
-    id: "stream-retention", area: "streams", requires: ["queue.stream"], plannedFor: 3,
+    id: "stream-retention", area: "streams", requires: ["queue.stream"],
     title: { en: "Stream retention", de: "Stream-Retention" },
-    summary: { en: "Segments are removed by x-max-age and x-max-length-bytes.", de: "Segmente werden über x-max-age und x-max-length-bytes entfernt." },
-    watch: { en: "The retention boundary moves; old offsets are gone.", de: "Die Retention-Grenze wandert; alte Offsets sind weg." },
+    summary: { en: "x-max-length-bytes 20 kB with 5 kB segments: old segments are removed as a whole.", de: "x-max-length-bytes 20 kB mit 5-kB-Segmenten: Alte Segmente werden als Ganzes entfernt." },
+    watch: { en: "The retention boundary (first offset) jumps by a segment; the slow reader skips what was removed.", de: "Die Retention-Grenze (erster Offset) springt um ein Segment; der langsame Leser überspringt, was entfernt wurde." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Stream retention");
+      const st = b.queue("metrics", { type: "stream", maxLengthBytes: 20_000, maxSegmentSizeBytes: 5_000 });
+      b.producerTo("sensor", st, { rate: 5, bodySize: 500 });
+      b.consumer("slow-reader", st, { prefetch: 1, processingMs: 800, offset: "first" });
+      return b.done();
+    },
   },
   {
-    id: "super-stream", area: "streams", requires: ["stream.superStream", "stream.singleActiveConsumer"], plannedFor: 3,
+    id: "super-stream", area: "streams", requires: ["stream.superStream", "stream.singleActiveConsumer"],
     title: { en: "Super stream with partitions", de: "Super Stream mit Partitionen" },
-    summary: { en: "Three partitions, hash routing, single active consumer per partition.", de: "Drei Partitionen, Hash-Routing, Single Active Consumer pro Partition." },
-    watch: { en: "Messages with the same key stay in order on one partition.", de: "Nachrichten mit gleichem Key bleiben auf einer Partition in Reihenfolge." },
+    summary: { en: "Three partitions, hash routing, two consumers of the group billing with single active consumer.", de: "Drei Partitionen, Hash-Routing, zwei Consumer der Gruppe billing mit Single Active Consumer." },
+    watch: { en: "Each customer key always lands on the same partition; the partitions are shared between the two instances. Stop one: the other takes over at the stored offset.", de: "Jeder Kunden-Key landet immer auf derselben Partition; die Partitionen teilen sich die beiden Instanzen. Stoppe eine: Die andere übernimmt beim gespeicherten Offset." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Super stream");
+      const ss = b.queue("invoices", { type: "super-stream", partitions: ["0", "1", "2"] });
+      b.producer("billing-api", ss, { rate: 3, routingKeys: ["customer-1", "customer-2", "customer-3", "customer-4", "customer-5", "customer-6"] });
+      const sac = { prefetch: 10, processingMs: 200, offset: "first", group: "billing", singleActive: true, trackOffsets: true } as const;
+      b.consumer("billing-1", ss, sac);
+      b.consumer("billing-2", ss, sac);
+      return b.done();
+    },
   },
   {
-    id: "stream-filter", area: "streams", requires: ["stream.filter.bloom"], plannedFor: 3,
+    id: "stream-filter", area: "streams", requires: ["stream.filter.bloom"],
     title: { en: "Stream filtering", de: "Stream-Filter" },
-    summary: { en: "Bloom filter on x-stream-filter-value skips chunks on the broker side.", de: "Bloom-Filter auf x-stream-filter-value überspringt Chunks schon im Broker." },
-    watch: { en: "The consumer reads fewer chunks; false positives are filtered in the client.", de: "Der Consumer liest weniger Chunks; False Positives filtert der Client." },
+    summary: { en: "Messages carry a filter value (emea or amer); one consumer only wants amer.", de: "Nachrichten tragen einen Filterwert (emea oder amer); ein Consumer will nur amer." },
+    watch: { en: "The broker skips chunks without amer (trace: chunks skipped). Chunks that contain amer are delivered whole; the client drops the emea messages in them.", de: "Der Broker überspringt Chunks ohne amer (Trace: Chunks übersprungen). Chunks mit amer kommen ganz an; die emea-Nachrichten darin verwirft der Client." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Stream filtering");
+      const st = b.queue("orders", { type: "stream" });
+      b.producerTo("emea-shop", st, { rate: 8, filterValues: ["emea"] });
+      b.producerTo("amer-shop", st, { pattern: "burst", burstSize: 5, burstIntervalMs: 4000, filterValues: ["amer"] });
+      b.consumer("amer-analytics", st, { prefetch: 50, processingMs: 20, offset: "first", filters: ["amer"] });
+      b.consumer("all-orders", st, { prefetch: 50, processingMs: 20, offset: "first" });
+      return b.done();
+    },
   },
 
   // ------------------------------------------------------------ cluster

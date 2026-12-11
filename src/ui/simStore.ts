@@ -3,6 +3,7 @@ import { create } from "zustand";
 import type { Pulse, SimIssue, TraceEvent } from "../engine/simulation";
 import { type SimConnection, connectSimulation } from "../sim/client";
 import type { HostSnapshot, SimCommand, SimMessage } from "../sim/protocol";
+import { CAPSULE_DURATION } from "./topology/animator";
 
 const TRACE_LIMIT = 1000;
 const RATE_SMOOTHING = 0.3;
@@ -30,6 +31,36 @@ export const useSim = create<SimStore>(() => ({ snap: null, trace: [], rates: {}
 type PulseListener = (kind: Pulse["kind"]) => void;
 const pulseListeners = new Map<string, Set<PulseListener>>();
 
+/**
+ * Hop timing per message: when each stage's capsules arrive (performance.now). A hop
+ * starts once every earlier hop of the same message has arrived; hops of one stage
+ * (fanout to several queues) start together.
+ */
+const arrivals = new Map<number, Map<number, number>>();
+const ARRIVAL_MEMORY = 2000;
+
+function firePulse(pl: Pulse): void {
+  for (const l of pulseListeners.get(pl.edge) ?? []) l(pl.kind);
+}
+
+function schedulePulse(pl: Pulse, now: number): void {
+  if (pl.message === null) { firePulse(pl); return; }
+  let stages = arrivals.get(pl.message);
+  if (!stages) {
+    stages = new Map();
+    arrivals.set(pl.message, stages);
+    if (arrivals.size > ARRIVAL_MEMORY) {
+      const oldest = arrivals.keys().next();
+      if (oldest.done !== true) arrivals.delete(oldest.value);
+    }
+  }
+  let start = now;
+  for (const [stage, end] of stages) if (stage < pl.stage && end > start) start = end;
+  stages.set(pl.stage, Math.max(stages.get(pl.stage) ?? 0, start + CAPSULE_DURATION));
+  if (start <= now) firePulse(pl);
+  else window.setTimeout(() => firePulse(pl), start - now);
+}
+
 export function onPulse(edgeId: string, listener: PulseListener): () => void {
   let set = pulseListeners.get(edgeId);
   if (!set) pulseListeners.set(edgeId, (set = new Set()));
@@ -48,7 +79,10 @@ function flush(): void {
   const p = pending;
   pending = null;
   if (!p) return;
-  for (const pl of p.pulses) for (const l of pulseListeners.get(pl.edge) ?? []) l(pl.kind);
+  const now = performance.now();
+  // A restart numbers messages from 1 again: forget the old journeys.
+  if (useSim.getState().snap?.generation !== p.snap.generation) arrivals.clear();
+  for (const pl of p.pulses) schedulePulse(pl, now);
   useSim.setState((s) => {
     const fresh = s.snap === null || s.snap.generation !== p.snap.generation;
     const trace = fresh ? p.events : [...s.trace, ...p.events];

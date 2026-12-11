@@ -171,6 +171,35 @@ hints next to the options.
 - Replication, Raft terms and leader placement come with the cluster simulation (M5); until
   then a quorum queue behaves like a single healthy Raft group.
 
+**Streams (M3)**
+- A stream is a log of chunks inside segments. Messages published within 100 ms of virtual time
+  (at most 64) share a chunk; a segment rolls over at `x-stream-max-segment-size-bytes`
+  (default 500 MB). Retention (`x-max-length-bytes`, `x-max-age`) is evaluated when a segment
+  rolls over and removes whole segments, oldest first, never the active one.
+- Streams are durable, need a name and reject TTL, length limits, overflow, dead lettering,
+  priorities, delivery limits and `x-single-active-consumer` (warning, argument ignored).
+  `basic.get` and purge are not supported.
+- AMQP 0-9-1 consumers need manual acknowledgements and a prefetch; the prefetch is the credit.
+  Acks and nacks only return credit; nothing is requeued or removed. Deliveries carry
+  `x-stream-offset`.
+- `x-stream-offset`: `first`, `last` (first message of the last chunk), `next`, an absolute
+  offset (an offset before the retention boundary starts at the boundary) or a timestamp
+  (first chunk written at or after it). `x-stream-initial-offset` (4.4) sets the default.
+- Filtering (3.13): the broker skips chunks whose filter values contain none of the wanted
+  values (exact, not a probabilistic Bloom filter); a matching chunk is delivered whole and the
+  client drops the rest (shown as "dropped by filter"). AMQP 1.0 property filters (4.1) and SQL
+  filters (4.2) need AMQP 1.0 clients and come with the protocol profiles (M4).
+- Consumer name, single active consumer and offset tracking are stream protocol features; the
+  simulator offers them on every stream consumer. Single active consumer: the first registered
+  consumer of a name reads; on a super stream partition `i` the active one is
+  `members[i mod n]`, so partitions are shared out. A new active consumer resumes after the
+  stored offset when offset tracking is on.
+- Super streams (3.11) are modelled as RabbitMQ stores them: a direct exchange with
+  `x-super-stream`, one stream per partition named `<super stream>-<key>` and a binding per
+  partition. Hash routing uses murmur3 (seed 104729) of the routing key modulo the partition
+  count, like the stream clients; key routing uses the routing key as the binding key.
+- Sub-entry batching and compression are not simulated (they change throughput only).
+
 ## Sources
 - https://www.rabbitmq.com/release-information
 - https://www.rabbitmq.com/blog/2026/10/20/rabbitmq-4.4-release

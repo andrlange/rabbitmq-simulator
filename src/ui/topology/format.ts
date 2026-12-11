@@ -22,7 +22,11 @@ function reasonText(t: TFunction, reason: string | number | boolean | undefined)
 export function traceText(t: TFunction, e: TraceEvent): string {
   const p = e.params;
   switch (e.type) {
-    case "published": return t("trace.published", { producer: p["producer"], exchange: exchangeLabel(t, p["exchange"]), key: p["key"] === "" ? '""' : p["key"] });
+    case "published":
+      if (typeof p["hashed"] === "string") {
+        return t("trace.publishedHashed", { producer: p["producer"], exchange: exchangeLabel(t, p["exchange"]), hashed: p["hashed"] === "" ? '""' : p["hashed"], key: p["key"] });
+      }
+      return t("trace.published", { producer: p["producer"], exchange: exchangeLabel(t, p["exchange"]), key: p["key"] === "" ? '""' : p["key"] });
     case "routed": return t("trace.routed", { queues: p["queues"] });
     case "unroutable": return t("trace.unroutable");
     case "returned": return t("trace.returned");
@@ -30,6 +34,7 @@ export function traceText(t: TFunction, e: TraceEvent): string {
     case "publish-rejected": return t("trace.publishRejected", { queue: p["queue"] });
     case "confirm-nack": return t("trace.confirmNack");
     case "delivered":
+      if (typeof p["offset"] === "number") return t("trace.deliveredOffset", { queue: p["queue"], consumer: p["consumer"], offset: p["offset"] });
       if (typeof p["count"] === "number" && p["count"] > 0) return t("trace.redeliveredCount", { queue: p["queue"], consumer: p["consumer"], count: p["count"] });
       return t(p["redelivered"] === true ? "trace.redelivered" : "trace.delivered", { queue: p["queue"], consumer: p["consumer"] });
     case "acked": return t("trace.acked", { consumer: p["consumer"] });
@@ -56,6 +61,10 @@ export function traceText(t: TFunction, e: TraceEvent): string {
     case "consumer-started": return t("trace.consumerStarted", { consumer: p["consumer"], queue: p["queue"] });
     case "consumer-cancelled": return t("trace.consumerCancelled", { consumer: p["consumer"] });
     case "client-dropped": return t("trace.clientDropped", { consumer: p["consumer"], count: p["count"] });
+    case "appended": return t("trace.appended", { queue: p["queue"], offset: p["offset"] });
+    case "retention": return t("trace.retention", { queue: p["queue"], count: p["count"], offset: p["offset"] });
+    case "chunk-skipped": return t("trace.chunkSkipped", { queue: p["queue"], consumer: p["consumer"], count: p["count"], offset: p["offset"] });
+    case "client-filtered": return t("trace.clientFiltered", { consumer: p["consumer"], value: p["value"] === "" ? "-" : p["value"] });
     default: return e.type;
   }
 }

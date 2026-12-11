@@ -15,14 +15,40 @@ import {
   exchangeArguments,
   isHeaderValue,
   queueArguments,
+  streamArguments,
 } from "./scenario";
 import type { Version } from "./version";
 
 const VHOST = "/";
 
+/**
+ * A super stream is stored as RabbitMQ stores it: a direct exchange with x-super-stream,
+ * one stream per partition and a binding per partition.
+ * https://www.rabbitmq.com/docs/streams#super-streams
+ */
+function superStreamDefinitions(s: Scenario): { queues: Obj[]; exchanges: Obj[]; bindings: Obj[] } {
+  const out = { queues: [] as Obj[], exchanges: [] as Obj[], bindings: [] as Obj[] };
+  for (const q of s.topology.queues) {
+    if (q.type !== "super-stream" || q.name === "") continue;
+    out.exchanges.push({ name: q.name, vhost: VHOST, type: "direct", durable: true, auto_delete: false, internal: false, arguments: { "x-super-stream": true } });
+    q.partitions.forEach((key, i) => {
+      const part = `${q.name}-${key}`;
+      out.queues.push({
+        name: part, vhost: VHOST, durable: true, auto_delete: false,
+        arguments: { ...streamArguments(q), "x-queue-type": "stream", "x-stream-partition-order": i },
+      });
+      out.bindings.push({
+        source: q.name, vhost: VHOST, destination: part, destination_type: "queue", routing_key: key, arguments: { "x-stream-partition-order": i },
+      });
+    });
+  }
+  return out;
+}
+
 export function toDefinitions(s: Scenario): Record<string, unknown> {
   const exName = new Map(s.topology.exchanges.map((x) => [x.id, x.name]));
-  const qName = new Map(s.topology.queues.map((q) => [q.id, q.name]));
+  const qName = new Map(s.topology.queues.filter((q) => q.type !== "super-stream").map((q) => [q.id, q.name]));
+  const supers = superStreamDefinitions(s);
   return {
     rabbit_version: `${s.rabbitmqVersion}.0`,
     rabbitmq_version: `${s.rabbitmqVersion}.0`,
@@ -34,13 +60,19 @@ export function toDefinitions(s: Scenario): Record<string, unknown> {
     parameters: [],
     global_parameters: [],
     policies: [],
-    queues: s.topology.queues.filter((q) => q.name !== "").map((q) => ({
-      name: q.name, vhost: VHOST, durable: q.durable, auto_delete: false, arguments: queueArguments(s, q),
-    })),
-    exchanges: s.topology.exchanges.filter((x) => !x.name.startsWith("amq.")).map((x) => ({
-      name: x.name, vhost: VHOST, type: x.type, durable: x.durable, auto_delete: false, internal: x.internal, arguments: exchangeArguments(s, x),
-    })),
-    bindings: s.topology.bindings.flatMap((b) => {
+    queues: [
+      ...s.topology.queues.filter((q) => q.name !== "" && q.type !== "super-stream").map((q) => ({
+        name: q.name, vhost: VHOST, durable: q.durable, auto_delete: false, arguments: queueArguments(s, q),
+      })),
+      ...supers.queues,
+    ],
+    exchanges: [
+      ...s.topology.exchanges.filter((x) => !x.name.startsWith("amq.")).map((x) => ({
+        name: x.name, vhost: VHOST, type: x.type, durable: x.durable, auto_delete: false, internal: x.internal, arguments: exchangeArguments(s, x),
+      })),
+      ...supers.exchanges,
+    ],
+    bindings: [...supers.bindings, ...s.topology.bindings.flatMap((b) => {
       const source = exName.get(b.source);
       const toQueue = qName.get(b.destination);
       const destination = toQueue ?? exName.get(b.destination);
@@ -49,7 +81,7 @@ export function toDefinitions(s: Scenario): Record<string, unknown> {
         source, vhost: VHOST, destination, destination_type: toQueue !== undefined ? "queue" : "exchange",
         routing_key: b.routingKey, arguments: b.arguments,
       }];
-    }),
+    })],
   };
 }
 
@@ -84,6 +116,18 @@ function intArg(a: Arguments, k: string): number | null {
 }
 
 /** Imports exchanges, queues and bindings of one vhost ("/" if present). Producers and consumers are not part of definitions. */
+/** Moves the stream arguments of a declaration into the spec. */
+function streamFields(q: QueueSpec, a: Arguments): void {
+  q.maxLengthBytes = intArg(a, "x-max-length-bytes");
+  const age = a["x-max-age"];
+  if (typeof age === "string") { q.maxAge = age; delete a["x-max-age"]; }
+  q.maxSegmentSizeBytes = intArg(a, "x-stream-max-segment-size-bytes");
+  const io = a["x-stream-initial-offset"];
+  if (io === "first" || io === "last" || io === "next") { q.initialOffset = io; delete a["x-stream-initial-offset"]; }
+  delete a["x-queue-type"];
+  delete a["x-stream-partition-order"];
+}
+
 export function fromDefinitions(input: unknown, version: Version): DefinitionsImport | null {
   if (!isObj(input)) return null;
   const queues = objs(input["queues"]);
@@ -117,9 +161,24 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
     exId.set(name, spec.id);
   };
 
+  // Super streams: an exchange with x-super-stream and its partition streams become one node.
+  const superNames = new Set(
+    exchanges.filter((o) => str(o, "vhost") === vhost && isObj(o["arguments"]) && o["arguments"]["x-super-stream"] === true).map((o) => str(o, "name")),
+  );
+  const partitionsOf = new Map<string, Array<{ key: string; queue: string; order: number }>>();
+  for (const o of bindings) {
+    const src = str(o, "source");
+    if (str(o, "vhost") !== vhost || !superNames.has(src)) continue;
+    const a = args(o);
+    const order = typeof a["x-stream-partition-order"] === "number" ? a["x-stream-partition-order"] : Number.MAX_SAFE_INTEGER;
+    partitionsOf.set(src, [...(partitionsOf.get(src) ?? []), { key: str(o, "routing_key"), queue: str(o, "destination"), order }]);
+  }
+  const partitionQueues = new Set([...partitionsOf.values()].flat().map((p) => p.queue));
+
   for (const o of exchanges) {
     if (!inVhost(o)) continue;
     const name = str(o, "name");
+    if (superNames.has(name)) continue;
     const type = EXCHANGE_TYPES.find((t) => t === o["type"]);
     if (name === "" || name.startsWith("amq.") || type === undefined) { skipped++; continue; }
     addExchange(name, type, o);
@@ -135,11 +194,31 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
     if (typeof ae === "string") x.alternateExchange = exId.get(ae) ?? null;
   }
 
+
+  for (const [name, parts] of partitionsOf) {
+    parts.sort((x, y) => x.order - y.order);
+    const first = queues.find((o) => str(o, "name") === parts[0]?.queue && str(o, "vhost") === vhost);
+    const a = first ? args(first) : {};
+    const q: QueueSpec = { ...defaultQueue(id("q"), name), type: "super-stream", partitions: parts.map((p) => p.key) };
+    streamFields(q, a);
+    q.extraArguments = a;
+    s.topology.queues.push(q);
+  }
+
   for (const o of queues) {
     if (!inVhost(o)) continue;
     const name = str(o, "name");
     if (name === "") { skipped++; continue; }
+    if (partitionQueues.has(name)) continue;
     const a = args(o);
+    if (a["x-queue-type"] === "stream") {
+      const q: QueueSpec = { ...defaultQueue(id("q"), name), type: "stream" };
+      streamFields(q, a);
+      q.extraArguments = a;
+      s.topology.queues.push(q);
+      qId.set(name, q.id);
+      continue;
+    }
     const q: QueueSpec = { ...defaultQueue(id("q"), name), durable: o["durable"] !== false };
     q.messageTtl = intArg(a, "x-message-ttl");
     q.maxLength = intArg(a, "x-max-length");
@@ -176,6 +255,7 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
 
   for (const o of bindings) {
     if (!inVhost(o)) continue;
+    if (superNames.has(str(o, "source"))) continue;
     const source = exId.get(str(o, "source"));
     const destination = o["destination_type"] === "exchange" ? exId.get(str(o, "destination")) : qId.get(str(o, "destination"));
     if (source === undefined || destination === undefined) { skipped++; continue; }

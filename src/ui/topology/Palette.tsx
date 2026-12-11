@@ -23,6 +23,8 @@ export const PALETTE_ITEMS: PaletteItem[] = [
   { key: "exchange", kind: "exchange", info: "exchange" },
   { key: "queue", kind: "queue", queueType: "classic", info: "queue.classic" },
   { key: "quorum", kind: "queue", queueType: "quorum", info: "queue.quorum" },
+  { key: "stream", kind: "queue", queueType: "stream", info: "queue.stream" },
+  { key: "superStream", kind: "queue", queueType: "super-stream", info: "queue.super-stream" },
   { key: "consumer", kind: "consumer", info: "consumer" },
 ];
 
@@ -30,11 +32,27 @@ export function paletteItem(key: string): PaletteItem | undefined {
   return PALETTE_ITEMS.find((i) => i.key === key);
 }
 
-const GATES: Partial<Record<string, "queue.quorum">> = { quorum: "queue.quorum" };
+const GATES: Partial<Record<string, "queue.quorum" | "queue.stream" | "stream.superStream">> = {
+  quorum: "queue.quorum", stream: "queue.stream", superStream: "stream.superStream",
+};
 
 function KindIcon({ item }: { item: PaletteItem }) {
   const common = { width: 28, height: 22, viewBox: "0 0 28 22", fill: "none", stroke: "currentColor", strokeWidth: 1.6, "aria-hidden": true } as const;
   if (item.kind === "exchange") return <svg {...common}><path d="M14 2l9 9-9 9-9-9z" /></svg>;
+  if (item.queueType === "stream" || item.queueType === "super-stream") {
+    const rows = item.queueType === "stream" ? [8] : [4, 10, 16];
+    return (
+      <svg {...common}>
+        {rows.map((y) => (
+          <g key={y}>
+            <rect x="2" y={y} width="24" height={item.queueType === "stream" ? 6 : 3.5} rx="1" />
+            <path d={`M10 ${y}v${item.queueType === "stream" ? 6 : 3.5}M18 ${y}v${item.queueType === "stream" ? 6 : 3.5}`} />
+          </g>
+        ))}
+        <rect x="19.5" y={item.queueType === "stream" ? 9.5 : 17} width="5" height={item.queueType === "stream" ? 3 : 1.5} fill="var(--msg)" stroke="none" />
+      </svg>
+    );
+  }
   if (item.kind === "queue") {
     return (
       <svg {...common}>

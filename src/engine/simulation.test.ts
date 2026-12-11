@@ -163,3 +163,25 @@ describe("Simulation", () => {
     expect(sim.now).toBeLessThan(10000);
   });
 });
+
+describe("animation stages", () => {
+  it("orders the hops of one message: publish, binding, delivery", () => {
+    const b = new ScenarioBuilder("4.4");
+    const x = b.exchange("jobs", "fanout");
+    const q1 = b.queue("a");
+    const q2 = b.queue("b");
+    b.bind(x, q1);
+    b.bind(x, q2);
+    const prod = b.producer("prod", x, { pattern: "manual" });
+    b.consumer("c1", q1);
+    b.consumer("c2", q2);
+    const sim = new Simulation(b.done());
+    sim.advanceTo(10);
+    sim.drain(0);
+    sim.publishOnce(prod);
+    const pulses = sim.drain(0).pulses.filter((p) => p.message !== null);
+    const stages = pulses.map((p) => [p.edge.split(":")[0], p.stage]);
+    // producer edge first, both bindings together, then both deliveries
+    expect(stages).toEqual([["p", 0], ["b", 1], ["b", 1], ["c", 2], ["c", 2]]);
+  });
+});

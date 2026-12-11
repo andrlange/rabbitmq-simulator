@@ -34,8 +34,14 @@ describe("demo catalog", () => {
   // Collecting queues without consumers are intentional: messages stay there to be inspected.
   it("only demos with collecting queues carry lint hints", () => {
     const hinted = runnable.filter((e) => lint(e.build!("4.4")).length > 0).map((e) => e.id);
-    expect(hinted).toEqual(["alternate-exchange", "overflow-dlx", "ttl-expiry", "quorum-poison", "classic-vs-quorum", "quorum-delayed-retry"]);
-    for (const e of hinted) expect(lint(CATALOG.find((x) => x.id === e)!.build!("4.4")).map((h) => h.code)).toEqual(["queue.unbounded"]);
+    expect(hinted).toEqual([
+      "alternate-exchange", "overflow-dlx", "ttl-expiry", "quorum-poison", "classic-vs-quorum", "quorum-delayed-retry",
+      "stream-replay", "super-stream", "stream-filter",
+    ]);
+    for (const e of hinted) {
+      const codes = new Set(lint(CATALOG.find((x) => x.id === e)!.build!("4.4")).map((h) => h.code));
+      expect([...codes].every((c) => c === "queue.unbounded" || c === "stream.noRetention"), e).toBe(true);
+    }
   });
 });
 
@@ -57,5 +63,36 @@ describe("quorum demos", () => {
       expect(cmp.byName("events.classic")?.deadLettered, v).toBe(0);
       expect(cmp.byName("events.quorum")?.deadLettered, v).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("stream demos", () => {
+  // https://www.rabbitmq.com/docs/streams#retention
+  it("stream-retention moves the retention boundary", () => {
+    const { byName } = runDemo("stream-retention", "4.2");
+    const st = byName("metrics")!.streams[0]!;
+    expect(st.first).toBeGreaterThan(0);
+    expect(st.bytes).toBeLessThanOrEqual(25_000);
+  });
+
+  // https://www.rabbitmq.com/docs/stream-filtering
+  it("stream-filter skips chunks on the broker and drops false positives in the client", () => {
+    const { sim } = runDemo("stream-filter", "4.2", 20000);
+    const trace = sim.traceSince(0);
+    expect(trace.some((e) => e.type === "chunk-skipped")).toBe(true);
+    const st = sim.state();
+    const analytics = Object.entries(st.consumers).find(([id]) => sim.scenarioConsumerName(id) === "amer-analytics")?.[1];
+    expect(analytics?.filteredOut).toBeGreaterThan(0);
+    expect(trace.some((e) => e.type === "client-filtered")).toBe(true);
+  });
+
+  // https://www.rabbitmq.com/docs/streams#super-streams
+  it("super-stream routes each key to one partition and shares partitions in the group", () => {
+    const { sim, byName } = runDemo("super-stream", "4.2", 30000);
+    const parts = byName("invoices")!.streams;
+    expect(parts.map((p) => p.name)).toEqual(["invoices-0", "invoices-1", "invoices-2"]);
+    expect(parts.reduce((n, p) => n + p.messages, 0)).toBeGreaterThan(50);
+    const delivered = Object.values(sim.state().consumers).map((c) => c.delivered);
+    expect(delivered.every((n) => n > 0)).toBe(true);
   });
 });

@@ -21,6 +21,7 @@ import {
   type QueueSettings,
   type QueuedMessage,
 } from "./queues/queue";
+import { DEFAULT_SEGMENT_SIZE, type OffsetSpec, StreamQueue, type StreamSettings, parseMaxAge } from "./queues/stream";
 import { X_MATCH_VALUES } from "./routing/headers";
 import { route, type RoutingTopology } from "./routing/router";
 import type { Rng } from "./rng";
@@ -44,7 +45,10 @@ export type BrokerEvent =
   | { type: "enqueued"; time: number; messageId: number; queue: string }
   | { type: "publish-rejected"; time: number; messageId: number; queue: string }
   | { type: "confirmed"; time: number; messageId: number; ack: boolean }
-  | { type: "delivered"; time: number; messageId: number; queue: string; consumerTag: string; deliveryTag: number; redelivered: boolean; deliveryCount: number }
+  | {
+    type: "delivered"; time: number; messageId: number; queue: string; consumerTag: string; deliveryTag: number; redelivered: boolean;
+    deliveryCount: number; /** Stream offset, or null for queues. */ offset: number | null;
+  }
   | { type: "acked"; time: number; messageId: number; queue: string; consumerTag: string; deliveryTag: number }
   | { type: "nacked"; time: number; messageId: number; queue: string; consumerTag: string; deliveryTag: number; requeue: boolean; method: "nack" | "reject" }
   | { type: "requeued"; time: number; messageId: number; queue: string; cause: ReturnCause; deliveryCount: number; delayedUntil: number | null }
@@ -53,7 +57,10 @@ export type BrokerEvent =
   | { type: "purged"; time: number; queue: string; count: number }
   | { type: "dead-letter-pending"; time: number; messageId: number; queue: string; reason: DeathReason }
   | { type: "consumer-timeout"; time: number; queue: string; consumerTag: string; closed: "consumer" | "channel" }
-  | { type: "active-consumer"; time: number; queue: string; consumerTag: string };
+  | { type: "active-consumer"; time: number; queue: string; consumerTag: string }
+  | { type: "appended"; time: number; messageId: number; queue: string; offset: number }
+  | { type: "retention"; time: number; queue: string; removed: number; firstOffset: number }
+  | { type: "chunk-skipped"; time: number; queue: string; consumerTag: string; firstOffset: number; count: number };
 
 /** Hint about a declaration that behaves differently in the selected version. */
 export interface DeclareWarning {
@@ -106,7 +113,38 @@ export interface ConsumeOptions {
   autoAck?: boolean;
   /** Consumer priority (x-priority argument). */
   priority?: number;
+  /** Stream consumers: where to start, filters, offset tracking. */
+  stream?: StreamConsumeOptions;
   onDelivery?: (d: Delivery) => void;
+}
+
+export interface StreamConsumeOptions {
+  /** x-stream-offset; default next. */
+  offset?: OffsetSpec;
+  /** x-stream-filter values. */
+  filters?: string[];
+  /** x-stream-match-unfiltered. */
+  matchUnfiltered?: boolean;
+  /** Consumer name: groups single active consumers and keys stored offsets. */
+  name?: string;
+  /** Single active consumer among consumers with the same name (stream protocol). */
+  singleActive?: boolean;
+  /** Store the offset of every acknowledged message on the broker (server-side offset tracking). */
+  trackOffsets?: boolean;
+}
+
+interface StreamCursor {
+  /** Next offset to read. */
+  next: number;
+  filters: string[];
+  matchUnfiltered: boolean;
+  name: string | null;
+  singleActive: boolean;
+  trackOffsets: boolean;
+  /** Registration order, for single active consumer. */
+  order: number;
+  /** Offset per delivery tag. */
+  offsets: Map<number, number>;
 }
 
 interface Consumer {
@@ -120,6 +158,7 @@ interface Consumer {
   /** Delivery time per delivery tag (consumer timeouts). */
   deliveredAt: Map<number, number>;
   onDelivery: ((d: Delivery) => void) | undefined;
+  stream: StreamCursor | null;
 }
 
 export interface BrokerOptions {
@@ -165,6 +204,8 @@ export class Broker {
   private readonly rng: Rng;
   private readonly exchanges = new Map<string, ExchangeDef>();
   private readonly queues = new Map<string, MessageQueue>();
+  private readonly streams = new Map<string, StreamQueue>();
+  private streamConsumerOrder = 0;
   private readonly bindings: BindingDef[] = [];
   private readonly consumers = new Map<string, Consumer>();
   private readonly roundRobin = new Map<string, number>();
@@ -184,7 +225,7 @@ export class Broker {
       this.exchanges.set(name, { name, type, durable: true, autoDelete: false, internal: false, arguments: {} });
     }
     this.consumers.set(GET_CONSUMER, {
-      tag: GET_CONSUMER, queue: "", prefetch: 0, autoAck: false, priority: 0, nextDeliveryTag: 1, unacked: new Map(), deliveredAt: new Map(), onDelivery: undefined,
+      tag: GET_CONSUMER, queue: "", prefetch: 0, autoAck: false, priority: 0, nextDeliveryTag: 1, unacked: new Map(), deliveredAt: new Map(), onDelivery: undefined, stream: null,
     });
   }
 
@@ -209,12 +250,30 @@ export class Broker {
     return this.exchanges.get(name);
   }
 
+  stream(name: string): StreamQueue | undefined {
+    return this.streams.get(name);
+  }
+
+  /** Queue or stream a consumer reads from, or null. */
+  consumerQueue(consumerTag: string): string | null {
+    return this.consumers.get(consumerTag)?.queue ?? null;
+  }
+
+  /** Read position of a stream consumer that is reading (not a waiting single active consumer), or null. */
+  streamCursor(consumerTag: string): number | null {
+    const c = this.consumers.get(consumerTag);
+    const cur = c?.stream;
+    if (!c || !cur) return null;
+    if (cur.singleActive && cur.name !== null && this.activeConsumer.get(`${c.queue}\u0000${cur.name}`) !== c.tag) return null;
+    return cur.next;
+  }
+
   queue(name: string): MessageQueue | undefined {
     return this.queues.get(name);
   }
 
   queueNames(): string[] {
-    return [...this.queues.keys()];
+    return [...this.queues.keys(), ...this.streams.keys()];
   }
 
   listBindings(): readonly BindingDef[] {
@@ -295,7 +354,7 @@ export class Broker {
     }
     const full: QueueDef = { durable: true, exclusive: false, autoDelete: false, arguments: {}, ...def, name };
 
-    const existing = this.queues.get(name);
+    const existing = this.queues.get(name) ?? this.streams.get(name);
     if (existing) {
       if (existing.def.durable !== full.durable || !sameJson(existing.def.arguments, full.arguments)) {
         throw new AmqpError(ReplyCode.PRECONDITION_FAILED, `inequivalent arg for queue '${name}'`);
@@ -304,9 +363,72 @@ export class Broker {
     }
 
     const type = this.resolveType(full, warnings);
+    if (type === "stream") {
+      if (def.name === undefined || def.name === "") throw new AmqpError(ReplyCode.PRECONDITION_FAILED, "streams cannot be server-named");
+      this.streams.set(name, new StreamQueue(full, this.resolveStreamSettings(full.arguments, warnings)));
+      return { name, warnings };
+    }
     const settings = this.resolveSettings(type, full.arguments, warnings);
     this.queues.set(name, new MessageQueue(full, settings));
     return { name, warnings };
+  }
+
+  /**
+   * Super stream (3.11): a direct exchange plus one stream per partition, bound with the
+   * partition's binding key (like `rabbitmq-streams add_super_stream`). Returns the
+   * partition stream names in partition order.
+   * https://www.rabbitmq.com/docs/streams#super-streams
+   */
+  declareSuperStream(name: string, bindingKeys: readonly string[], streamArgs: Arguments = {}): { partitions: string[]; warnings: DeclareWarning[] } {
+    if (!isAvailable("stream.superStream", this.version)) {
+      throw new AmqpError(ReplyCode.NOT_IMPLEMENTED, `super streams do not exist in RabbitMQ ${this.version}`);
+    }
+    if (bindingKeys.length === 0) throw new AmqpError(ReplyCode.PRECONDITION_FAILED, "a super stream needs at least one partition");
+    this.declareExchange({ name, type: "direct", arguments: { "x-super-stream": true } });
+    const warnings: DeclareWarning[] = [];
+    const partitions = bindingKeys.map((key, i) => {
+      const r = this.declareQueue({ name: `${name}-${key}`, arguments: { ...streamArgs, "x-queue-type": "stream", "x-stream-partition-order": i } });
+      warnings.push(...r.warnings);
+      this.bind({ source: name, destination: r.name, routingKey: key, arguments: { "x-stream-partition-order": i } });
+      return r.name;
+    });
+    return { partitions, warnings };
+  }
+
+  /**
+   * Stream arguments: retention by size and age, segment size. Queue features such as
+   * TTL, length limits, dead lettering and priorities do not exist for streams.
+   * https://www.rabbitmq.com/docs/streams#declaring
+   */
+  private resolveStreamSettings(args: Arguments, warnings: DeclareWarning[]): StreamSettings {
+    for (const k of [
+      "x-message-ttl", "x-max-length", "x-overflow", "x-dead-letter-exchange", "x-dead-letter-routing-key", "x-max-priority",
+      "x-delivery-limit", "x-dead-letter-strategy", "x-single-active-consumer", "x-queue-mode", "x-expires",
+    ]) {
+      if (args[k] !== undefined) warnings.push({ code: "unsupported-for-type", argument: k, queueType: "stream" });
+    }
+    let maxAgeMs: number | null = null;
+    const age = args["x-max-age"];
+    if (age !== undefined) {
+      maxAgeMs = typeof age === "string" ? parseMaxAge(age) : null;
+      if (maxAgeMs === null) throw new AmqpError(ReplyCode.PRECONDITION_FAILED, `invalid arg 'x-max-age': ${JSON.stringify(age)}`);
+    }
+    const order = args["x-stream-partition-order"];
+    // https://www.rabbitmq.com/docs/streams#initial-offset (4.4)
+    const io = args["x-stream-initial-offset"];
+    let initialOffset: StreamSettings["initialOffset"] = null;
+    if (io !== undefined) {
+      if (!isAvailable("stream.initialOffset", this.version)) warnings.push({ code: "ignored-in-version", argument: "x-stream-initial-offset" });
+      else if (io === "first" || io === "last" || io === "next") initialOffset = io;
+      else throw new AmqpError(ReplyCode.PRECONDITION_FAILED, `invalid arg 'x-stream-initial-offset': ${JSON.stringify(io)}`);
+    }
+    return {
+      initialOffset,
+      maxLengthBytes: nonNegativeInt(args, "x-max-length-bytes"),
+      maxAgeMs,
+      maxSegmentSizeBytes: nonNegativeInt(args, "x-stream-max-segment-size-bytes") ?? DEFAULT_SEGMENT_SIZE,
+      partitionIndex: typeof order === "number" ? order : null,
+    };
   }
 
   /**
@@ -314,7 +436,7 @@ export class Broker {
    * exclusive or auto-delete.
    * https://www.rabbitmq.com/docs/quorum-queues#feature-matrix
    */
-  private resolveType(def: QueueDef, warnings: DeclareWarning[]): MessageQueueType {
+  private resolveType(def: QueueDef, warnings: DeclareWarning[]): MessageQueueType | "stream" {
     const qType = def.arguments["x-queue-type"];
     if (qType === undefined || qType === "classic") return "classic";
     if (qType === "quorum" || qType === "stream") {
@@ -324,11 +446,10 @@ export class Broker {
         warnings.push({ code: "ignored-in-version", argument: "x-queue-type" });
         return "classic";
       }
-      if (qType === "stream") throw new AmqpError(ReplyCode.NOT_IMPLEMENTED, "stream queues are not simulated yet");
       for (const [prop, set] of [["non-durable", !def.durable], ["exclusive", def.exclusive], ["auto-delete", def.autoDelete]] as const) {
         if (set) throw new AmqpError(ReplyCode.PRECONDITION_FAILED, `invalid property '${prop}' for queue '${def.name}'`);
       }
-      return "quorum";
+      return qType;
     }
     throw new AmqpError(ReplyCode.PRECONDITION_FAILED, `invalid arg 'x-queue-type': ${JSON.stringify(qType)}`);
   }
@@ -496,7 +617,7 @@ export class Broker {
     if (b.source === "") throw new AmqpError(ReplyCode.ACCESS_REFUSED, "operation not permitted on the default exchange");
     const src = this.exchanges.get(b.source);
     if (!src) throw new AmqpError(ReplyCode.NOT_FOUND, `no exchange '${b.source}'`);
-    if (b.destinationType === "queue" ? !this.queues.has(b.destination) : !this.exchanges.has(b.destination)) {
+    if (b.destinationType === "queue" ? !this.queues.has(b.destination) && !this.streams.has(b.destination) : !this.exchanges.has(b.destination)) {
       throw new AmqpError(ReplyCode.NOT_FOUND, `no ${b.destinationType} '${b.destination}'`);
     }
     if (src.type === "headers" && b.arguments["x-match"] !== undefined) {
@@ -519,6 +640,7 @@ export class Broker {
   }
 
   purge(queueName: string): number {
+    if (this.streams.has(queueName)) throw new AmqpError(ReplyCode.NOT_IMPLEMENTED, "streams cannot be purged; retention removes old segments");
     const q = this.requireQueue(queueName);
     const n = q.purge().length;
     this.emit({ type: "purged", time: this.now, queue: queueName, count: n });
@@ -526,13 +648,14 @@ export class Broker {
   }
 
   deleteQueue(queueName: string): void {
-    this.requireQueue(queueName);
+    if (!this.streams.has(queueName)) this.requireQueue(queueName);
     for (const [tag, c] of this.consumers) if (c.queue === queueName) this.consumers.delete(tag); // deleting while iterating a Map is safe
     for (let i = this.bindings.length - 1; i >= 0; i--) {
       const b = this.bindings[i]!;
       if (b.destinationType === "queue" && b.destination === queueName) this.bindings.splice(i, 1);
     }
     this.queues.delete(queueName);
+    this.streams.delete(queueName);
   }
 
   // --------------------------------------------------------------- publish
@@ -585,6 +708,18 @@ export class Broker {
 
   /** Puts a message into a queue, applying TTL, priority, delay and overflow. Returns false if the queue refused it. */
   private enqueue(queueName: string, message: Message): boolean {
+    const stream = this.streams.get(queueName);
+    if (stream) {
+      const fv = message.properties.headers?.["x-stream-filter-value"];
+      const before = stream.firstOffset;
+      const entry = stream.append(message, this.now, typeof fv === "string" ? fv : null);
+      this.emit({ type: "enqueued", time: this.now, messageId: message.id, queue: queueName });
+      this.emit({ type: "appended", time: this.now, messageId: message.id, queue: queueName, offset: entry.offset });
+      if (stream.firstOffset !== before) {
+        this.emit({ type: "retention", time: this.now, queue: queueName, removed: stream.firstOffset - before, firstOffset: stream.firstOffset });
+      }
+      return true;
+    }
     const q = this.requireQueue(queueName);
     const s = q.settings;
     const now = this.now;
@@ -630,13 +765,31 @@ export class Broker {
   // --------------------------------------------------------------- consume
 
   consume(queueName: string, opts: ConsumeOptions = {}): string {
-    this.requireQueue(queueName);
+    const stream = this.streams.get(queueName);
+    if (!stream) this.requireQueue(queueName);
     const tag = opts.consumerTag ?? `amq.ctag-${this.nextConsumerId++}`;
     if (this.consumers.has(tag)) throw new AmqpError(ReplyCode.NOT_ALLOWED, `consumer tag '${tag}' already in use`);
+    let cursor: StreamCursor | null = null;
+    if (stream) {
+      // AMQP 0-9-1 stream consumers need manual acknowledgements and a prefetch (the credit).
+      // https://www.rabbitmq.com/docs/streams#consuming
+      if (opts.autoAck === true) throw new AmqpError(ReplyCode.PRECONDITION_FAILED, "stream consumers must use manual acknowledgements");
+      if ((opts.prefetch ?? 0) === 0) throw new AmqpError(ReplyCode.PRECONDITION_FAILED, "stream consumers need a prefetch (basic.qos)");
+      const so = opts.stream ?? {};
+      const filters = isAvailable("stream.filter.bloom", this.version) ? (so.filters ?? []) : [];
+      const name = so.name ?? null;
+      const stored = name !== null && so.trackOffsets === true ? stream.storedOffsets.get(name) : undefined;
+      cursor = {
+        next: stored !== undefined ? stored + 1 : stream.resolveOffset(so.offset ?? { kind: stream.settings.initialOffset ?? "next" }),
+        filters, matchUnfiltered: so.matchUnfiltered ?? false, name,
+        singleActive: so.singleActive === true && name !== null && isAvailable("stream.singleActiveConsumer", this.version),
+        trackOffsets: so.trackOffsets === true && name !== null, order: this.streamConsumerOrder++, offsets: new Map(),
+      };
+    }
     this.consumers.set(tag, {
       tag, queue: queueName, prefetch: opts.prefetch ?? 0, autoAck: opts.autoAck ?? false,
       priority: isAvailable("consumer.priority", this.version) ? Math.trunc(opts.priority ?? 0) : 0,
-      nextDeliveryTag: 1, unacked: new Map(), deliveredAt: new Map(), onDelivery: opts.onDelivery,
+      nextDeliveryTag: 1, unacked: new Map(), deliveredAt: new Map(), onDelivery: opts.onDelivery, stream: cursor,
     });
     this.dispatch(queueName);
     return tag;
@@ -656,6 +809,7 @@ export class Broker {
 
   /** basic.get. Returns null if the queue is empty. */
   get(queueName: string, autoAck = false): Delivery | null {
+    if (this.streams.has(queueName)) throw new AmqpError(ReplyCode.NOT_IMPLEMENTED, "basic.get is not supported on streams");
     const q = this.requireQueue(queueName);
     q.promoteDue(this.now);
     this.expireQueue(queueName, false);
@@ -669,6 +823,7 @@ export class Broker {
     const c = this.requireConsumer(consumerTag);
     for (const [tag, qm] of this.takeUnacked(c, deliveryTag, multiple)) {
       this.emit({ type: "acked", time: this.now, messageId: qm.message.id, queue: this.ownerQueue(c, qm), consumerTag, deliveryTag: tag });
+      this.storeOffset(c, tag);
     }
     this.dispatchAll();
   }
@@ -688,6 +843,12 @@ export class Broker {
     const taken = this.takeUnacked(c, deliveryTag, multiple);
     for (const [tag, qm] of requeue ? taken.toReversed() : taken) {
       const qName = this.ownerQueue(c, qm);
+      // Streams never requeue: a nack or reject only returns the credit.
+      if (c.stream) {
+        this.emit({ type: "nacked", time: this.now, messageId: qm.message.id, queue: qName, consumerTag, deliveryTag: tag, requeue: false, method });
+        this.storeOffset(c, tag);
+        continue;
+      }
       this.emit({ type: "nacked", time: this.now, messageId: qm.message.id, queue: qName, consumerTag, deliveryTag: tag, requeue, method });
       const q = this.queues.get(qName);
       if (!q) continue;
@@ -739,7 +900,7 @@ export class Broker {
       if (list) list.push(b);
       else bySource.set(b.source, [b]);
     }
-    return { exchanges: this.exchanges, queues: new Set(this.queues.keys()), bindingsBySource: bySource };
+    return { exchanges: this.exchanges, queues: new Set([...this.queues.keys(), ...this.streams.keys()]), bindingsBySource: bySource };
   }
 
   private requireQueue(name: string): MessageQueue {
@@ -833,7 +994,8 @@ export class Broker {
     }
     const d: Delivery = { consumerTag: c.tag, deliveryTag, queue: queueName, redelivered: qm.redelivered, message };
     this.emit({
-      type: "delivered", time: this.now, messageId: qm.message.id, queue: queueName, consumerTag: c.tag, deliveryTag, redelivered: qm.redelivered, deliveryCount: qm.deliveryCount,
+      type: "delivered", time: this.now, messageId: qm.message.id, queue: queueName, consumerTag: c.tag, deliveryTag, redelivered: qm.redelivered,
+      deliveryCount: qm.deliveryCount, offset: null,
     });
     return d;
   }
@@ -844,6 +1006,96 @@ export class Broker {
 
   private dispatchAll(): void {
     for (const name of this.queues.keys()) this.dispatch(name);
+    for (const name of this.streams.keys()) this.dispatch(name);
+  }
+
+  /** Server-side offset tracking: remember the offset of a settled stream delivery. */
+  private storeOffset(c: Consumer, deliveryTag: number): void {
+    const cur = c.stream;
+    if (!cur) return;
+    const offset = cur.offsets.get(deliveryTag);
+    cur.offsets.delete(deliveryTag);
+    if (offset === undefined || !cur.trackOffsets || cur.name === null) return;
+    const stream = this.streams.get(c.queue);
+    const prev = stream?.storedOffsets.get(cur.name);
+    if (stream && (prev === undefined || offset > prev)) stream.storedOffsets.set(cur.name, offset);
+  }
+
+  /**
+   * Single active consumer on streams (stream protocol, 3.11): consumers with the same
+   * name form a group and only one reads. On a super stream partition the active one
+   * is spread by partition index, so the partitions share out across the group.
+   * https://www.rabbitmq.com/docs/streams#single-active-consumer
+   */
+  private streamReaders(stream: StreamQueue, all: Consumer[]): Consumer[] {
+    const out: Consumer[] = [];
+    const groups = new Map<string, Consumer[]>();
+    for (const c of all) {
+      const cur = c.stream;
+      if (cur?.singleActive && cur.name !== null) {
+        const g = groups.get(cur.name);
+        if (g) g.push(c);
+        else groups.set(cur.name, [c]);
+      } else out.push(c);
+    }
+    for (const g of groups.values()) {
+      g.sort((a, b) => (a.stream?.order ?? 0) - (b.stream?.order ?? 0));
+      const active = g[(stream.settings.partitionIndex ?? 0) % g.length]!;
+      const key = `${stream.name}\u0000${active.stream?.name ?? ""}`;
+      if (this.activeConsumer.get(key) !== active.tag) {
+        this.activeConsumer.set(key, active.tag);
+        // The new active consumer resumes after the group's stored offset.
+        const stored = active.stream?.name ? stream.storedOffsets.get(active.stream.name) : undefined;
+        if (active.stream && active.stream.trackOffsets && stored !== undefined) active.stream.next = stored + 1;
+        this.emit({ type: "active-consumer", time: this.now, queue: stream.name, consumerTag: active.tag });
+      }
+      out.push(active);
+    }
+    return out;
+  }
+
+  /** Reads the log for every stream consumer with credit. */
+  private dispatchStream(stream: StreamQueue): void {
+    const all = [...this.consumers.values()].filter((c) => c.queue === stream.name && c.stream !== null);
+    if (all.length === 0) return;
+    for (const c of this.streamReaders(stream, all)) {
+      const cur = c.stream!;
+      let skipped = 0;
+      let skippedFrom = -1;
+      while (this.hasCapacity(c)) {
+        const entry = stream.entryFrom(cur.next);
+        if (!entry) break;
+        if (cur.filters.length > 0 && !stream.chunkMatches(entry.chunk, cur.filters, cur.matchUnfiltered)) {
+          if (skippedFrom < 0) skippedFrom = entry.offset;
+          const end = stream.chunkEnd(entry.chunk);
+          skipped += end - entry.offset;
+          cur.next = end;
+          continue;
+        }
+        if (skipped > 0) {
+          this.emit({ type: "chunk-skipped", time: this.now, queue: stream.name, consumerTag: c.tag, firstOffset: skippedFrom, count: skipped });
+          skipped = 0;
+          skippedFrom = -1;
+        }
+        cur.next = entry.offset + 1;
+        const deliveryTag = c.nextDeliveryTag++;
+        const qm: QueuedMessage = {
+          message: entry.message, enqueuedAt: entry.timestamp, expiresAt: null, redelivered: false, priority: 0,
+          deliveryCount: 0, acquiredCount: 0, availableAt: null,
+        };
+        c.unacked.set(deliveryTag, qm);
+        cur.offsets.set(deliveryTag, entry.offset);
+        // AMQP 0-9-1 stream deliveries carry their offset in the x-stream-offset header.
+        const message: Message = { ...entry.message, properties: { ...entry.message.properties, headers: { ...entry.message.properties.headers, "x-stream-offset": entry.offset } } };
+        const d: Delivery = { consumerTag: c.tag, deliveryTag, queue: stream.name, redelivered: false, message };
+        this.emit({
+          type: "delivered", time: this.now, messageId: entry.message.id, queue: stream.name, consumerTag: c.tag, deliveryTag,
+          redelivered: false, deliveryCount: 0, offset: entry.offset,
+        });
+        c.onDelivery?.(d);
+      }
+      if (skipped > 0) this.emit({ type: "chunk-skipped", time: this.now, queue: stream.name, consumerTag: c.tag, firstOffset: skippedFrom, count: skipped });
+    }
   }
 
   /**
@@ -879,6 +1131,11 @@ export class Broker {
    * https://www.rabbitmq.com/docs/consumer-priority
    */
   private dispatch(queueName: string): void {
+    const stream = this.streams.get(queueName);
+    if (stream) {
+      this.dispatchStream(stream);
+      return;
+    }
     const q = this.queues.get(queueName);
     if (!q) return;
     const all = [...this.consumers.values()].filter((c) => c.queue === queueName);
@@ -972,6 +1229,7 @@ export class Broker {
     if (atLeastOnce) {
       // Only hand the message over when every target can take it right now.
       const blocked = targets.length === 0 || targets.some((t) => {
+        if (this.streams.has(t)) return false;
         const tq = this.queues.get(t);
         return !tq || (tq.settings.overflow !== "drop-head" && tq.wouldExceed(msg.bodySize));
       });

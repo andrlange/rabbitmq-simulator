@@ -101,13 +101,13 @@ export function setVersion(v: Version): void {
 
 const BASE_NAME: Record<NodeKind, string> = { producer: "producer", exchange: "exchange", queue: "queue", consumer: "consumer" };
 
-function uniqueName(s: Scenario, kind: NodeKind): string {
+function uniqueName(s: Scenario, base: string): string {
   const names = new Set([
     ...s.topology.exchanges.map((x) => x.name), ...s.topology.queues.map((x) => x.name),
     ...s.clients.producers.map((x) => x.name), ...s.clients.consumers.map((x) => x.name),
   ]);
   for (let i = 1; ; i++) {
-    const n = `${BASE_NAME[kind]}-${i}`;
+    const n = `${base}-${i}`;
     if (!names.has(n)) return n;
   }
 }
@@ -115,7 +115,7 @@ function uniqueName(s: Scenario, kind: NodeKind): string {
 export function addNode(kind: NodeKind, at: Point, queueType: QueueType = "classic"): string {
   let id = "";
   update((d) => {
-    const name = uniqueName(d, kind);
+    const name = uniqueName(d, kind === "queue" && (queueType === "stream" || queueType === "super-stream") ? queueType : BASE_NAME[kind]);
     switch (kind) {
       case "exchange":
         id = nextId(d, "exchange");
@@ -184,6 +184,10 @@ export function canConnect(s: Scenario, source: string, target: string): boolean
   if (source === target) return false;
   const a = nodeKind(s, source);
   const b = nodeKind(s, target);
+  const typeOf = (id: string): string | undefined => s.topology.queues.find((q) => q.id === id)?.type;
+  // Super streams own their exchange and bindings; streams do not dead-letter.
+  if (a === "exchange" && b === "queue" && typeOf(target) === "super-stream") return false;
+  if (a === "queue" && b === "exchange" && typeOf(source) !== "classic" && typeOf(source) !== "quorum") return false;
   return (
     (a === "producer" && (b === "exchange" || b === "queue")) ||
     (a === "exchange" && (b === "exchange" || b === "queue")) ||
@@ -208,7 +212,8 @@ export function connect(source: string, target: string): ConnectResult {
     if (a === "producer") {
       const p = d.clients.producers.find((x) => x.id === source);
       if (!p) return;
-      if (b === "exchange") p.exchange = target;
+      const tq = d.topology.queues.find((q) => q.id === target);
+      if (b === "exchange" || tq?.type === "super-stream") p.exchange = target;
       else {
         p.exchange = DEFAULT_EXCHANGE_ID;
         p.routingKeys = [d.topology.queues.find((q) => q.id === target)?.name ?? ""];

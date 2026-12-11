@@ -11,6 +11,9 @@ interface Run {
   done: () => void;
 }
 
+/** Time a capsule takes along one tube, in ms. */
+export const CAPSULE_DURATION = 650;
+
 const runs = new Set<Run>();
 let raf = 0;
 

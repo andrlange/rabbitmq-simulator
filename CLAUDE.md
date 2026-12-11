@@ -182,16 +182,20 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [ ] Deferred messages (≥4.4)
 - [x] Side-by-side comparison classic vs. quorum for the same topology (demo)
 - [x] Info button (i) with a short explanation for every component and option; "Align" canvas action
+- [x] Capsule animation follows each message hop by hop (publish, routing, delivery), never two hops at once
 
 ### M3 – Streams
-- `x-queue-type: stream`; append-only log with segments; retention `x-max-age`,
+- [x] `x-queue-type: stream`; append-only log with chunks and segments; retention `x-max-age`,
   `x-max-length-bytes`, `x-stream-max-segment-size-bytes`
-- Consumer offsets: first, last, next, absolute, timestamp; server-side offset tracking
-- Stream protocol vs. AMQP access (prefetch required, manual ack), sub-entry batching/compression (modelled)
-- **Super streams** (≥3.11): partitions, routing (hash/key), single active consumer per partition
-- **Filters**: Bloom filter `x-stream-filter-value` (≥3.13), AMQP 1.0 filter expressions (≥4.1), SQL filters (≥4.2)
-- `x-stream-initial-offset` (≥4.4)
-- Visualisation: log band with offsets, consumer cursors, retention boundary, replay
+- [x] Consumer offsets: first, last, next, absolute, timestamp; server-side offset tracking
+- [x] AMQP access rules (prefetch required, manual ack, no basic.get/purge)
+- [ ] Sub-entry batching/compression (throughput only; not simulated)
+- [x] **Super streams** (≥3.11): partitions, routing (hash via murmur3 / key), single active consumer per partition
+- [x] **Filters**: Bloom filter `x-stream-filter-value` (≥3.13), chunk skipping + client-side filtering
+- [ ] AMQP 1.0 filter expressions (≥4.1), SQL filters (≥4.2): need AMQP 1.0 client profiles (M4)
+- [x] `x-stream-initial-offset` (≥4.4)
+- [x] Visualisation: log band with offsets, segment dividers, consumer cursors, retention boundary
+- [x] Stream demos (replay, retention, super stream, filtering); definitions.json import/export of streams and super streams
 
 ### M4 – Protocols and plugins
 - Client protocol profiles: AMQP 0-9-1, AMQP 1.0 (core ≥4.0), MQTT 3.1.1/5 (MQTT 5 ≥3.13), STOMP,

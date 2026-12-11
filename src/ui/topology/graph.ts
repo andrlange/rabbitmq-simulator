@@ -38,7 +38,7 @@ export function buildEdges(s: Scenario): EdgeModel[] {
         const q = queueByName.get(key);
         if (q !== undefined) out.push({ id: edgeIds.producerDirect(p.id, q), source: p.id, target: q, variant: "direct", label: null, bindingId: null });
       }
-    } else if (exById.has(p.exchange)) {
+    } else if (exById.has(p.exchange) || s.topology.queues.some((q) => q.id === p.exchange && q.type === "super-stream")) {
       out.push({ id: edgeIds.producer(p.id), source: p.id, target: p.exchange, variant: "producer", label: null, bindingId: null });
     }
   }

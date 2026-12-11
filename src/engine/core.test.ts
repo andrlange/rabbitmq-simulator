@@ -91,3 +91,14 @@ describe("engine purity", () => {
     expect(src).not.toMatch(/Math\.random|Date\.now|performance\.now|new Date\(/);
   });
 });
+
+describe("murmur3", () => {
+  // Reference values of MurmurHash3_x86_32 (seed 0) from the original implementation.
+  it("matches the reference implementation", async () => {
+    const { murmur3 } = await import("./routing/murmur3");
+    expect(murmur3("", 0)).toBe(0);
+    expect(murmur3("", 1)).toBe(0x514e28b7);
+    expect(murmur3("hello", 0)).toBe(0x248bfa47);
+    expect(murmur3("Hello, world!", 0)).toBe(0xc0363e43);
+  });
+});

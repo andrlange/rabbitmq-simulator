@@ -167,13 +167,15 @@ export function KeyValueField({ label, value, onCommit, hint, omit = [], info }:
 }
 
 /** One value per line. */
-export function LinesField({ label, value, onCommit, hint, info }: { label: string; value: string[]; onCommit: (v: string[]) => void; hint?: ReactNode } & InfoProp) {
+export function LinesField({ label, value, onCommit, hint, info, disabled }: {
+  label: string; value: string[]; onCommit: (v: string[]) => void; hint?: ReactNode; disabled?: boolean;
+} & InfoProp) {
   const id = useId();
   const text = value.join("\n");
   const [draft, setDraft] = useDraft(text);
   return (
     <Field label={label} hint={hint} htmlFor={id} info={info}>
-      <textarea id={id} className="inp mono" rows={Math.max(2, value.length)} value={draft} spellCheck={false}
+      <textarea id={id} className="inp mono" rows={Math.max(2, value.length)} value={draft} spellCheck={false} disabled={disabled}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => { if (draft !== text) onCommit(draft.split("\n").map((l) => l.trim())); }} />
     </Field>

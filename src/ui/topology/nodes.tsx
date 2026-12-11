@@ -2,7 +2,8 @@
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import { useTranslation } from "react-i18next";
 import type { ExchangeType } from "../../engine/model";
-import type { NodeKind } from "../../engine/scenario";
+import type { NodeKind, QueueSpec } from "../../engine/scenario";
+import type { StreamView } from "../../engine/simulation";
 import { simSend, useSim } from "../simStore";
 import { useEditor } from "./editor";
 import { useFormat } from "./format";
@@ -62,12 +63,108 @@ export function ExchangeNode({ id, selected }: NodeProps<TopoNode>) {
   );
 }
 
+/** Cursors at the same visible position share one marker. */
+function groupCursors(cursors: Array<[string, number]>, start: number): Array<{ at: number; ids: string[] }> {
+  const out: Array<{ at: number; ids: string[] }> = [];
+  for (const [id, at] of cursors) {
+    const shown = Math.max(at, start - 1);
+    const g = out.find((x) => Math.max(x.at, start - 1) === shown);
+    if (g) g.ids.push(id);
+    else out.push({ at, ids: [id] });
+  }
+  return out;
+}
+
+/** Offsets shown on a log band. */
+const BAND_WINDOW = 24;
+
+/**
+ * A stream as a log band: one tick per offset (newest on the right), segment starts as
+ * dividers, the retention boundary on the left and a marker per consumer cursor.
+ */
+function LogBand({ st, label, consumers }: { st: StreamView | undefined; label?: string; consumers: Map<string, string> }) {
+  // Cursor markers carry the consumer's position in the scenario, so one consumer keeps one number.
+  const order = new Map([...consumers.keys()].map((id, i) => [id, i + 1]));
+  const { t } = useTranslation();
+  const f = useFormat();
+  const next = st?.next ?? 0;
+  const first = st?.first ?? 0;
+  const start = Math.max(first, next - BAND_WINDOW);
+  const segs = new Set(st?.segments ?? []);
+  const cells = Array.from({ length: BAND_WINDOW }, (_, i) => start + i);
+  const pos = (offset: number): number => (Math.min(Math.max(offset - start, 0), BAND_WINDOW) / BAND_WINDOW) * 100;
+  const cursors = Object.entries(st?.cursors ?? {});
+  const summary = t("stream.bandSummary", { first: f.num(first), next: f.num(next), segments: f.num(st?.segments.length ?? 0) });
+  return (
+    <div className="s-wrap">
+      {label !== undefined && <span className="s-part mono">{label}</span>}
+      <div className="s-band" role="img" aria-label={summary} title={summary}>
+        {first > 0 && start === first && <span className="s-boundary" />}
+        {cells.map((o) => (
+          <span key={o} className={`s-cell${o < next ? " on" : ""}${segs.has(o) && o > start ? " seg" : ""}`} />
+        ))}
+      </div>
+      {cursors.length > 0 && (
+        <div className="s-cursors">
+          {groupCursors(cursors, start).map(({ at, ids }) => {
+            const text = ids.map((cid) => t("insp.cursorAt", { name: consumers.get(cid) ?? cid, offset: f.num(at) })).join(", ");
+            return (
+              <span key={ids.join("|")} className={`s-cursor${at < start ? " behind" : ""}`} style={{ left: `${pos(at)}%` }} title={text}>
+                <span aria-hidden="true">{ids.map((cid) => order.get(cid) ?? "?").join(",")}</span>
+                <span className="sr-only">{text}</span>
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StreamNode({ id, q, selected }: { id: string; q: QueueSpec; selected: boolean }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const view = useSim((s) => s.snap?.queues[id]);
+  const consumers = useEditor((s) => s.scenario.clients.consumers);
+  const names = new Map(consumers.map((c) => [c.id, c.name]));
+  const superStream = q.type === "super-stream";
+  const streams = view?.streams ?? [];
+  const badges: string[] = [];
+  if (q.maxLengthBytes !== null) badges.push(`max ${f.bytes(q.maxLengthBytes)}`);
+  if (q.maxAge !== null) badges.push(`age ${q.maxAge}`);
+  if (q.maxSegmentSizeBytes !== null) badges.push(`seg ${f.bytes(q.maxSegmentSizeBytes)}`);
+  const total = streams.reduce((n, st) => n + st.messages, 0);
+  return (
+    <div className={`n n-queue n-stream ${q.type}${selected ? " sel" : ""}`}>
+      <div className="n-head">
+        <span className="n-name">{q.name || "—"}</span>
+        <span className="n-tag">{superStream ? t("queueType.super-stream") : q.type}</span>
+      </div>
+      <div className="s-body">
+        <Handle type="target" position={Position.Left} />
+        {superStream
+          ? q.partitions.map((key, i) => <LogBand key={key} st={streams[i]} label={key} consumers={names} />)
+          : <LogBand st={streams[0]} consumers={names} />}
+        <Handle type="source" position={Position.Right} />
+      </div>
+      <div className="n-stats">
+        <span>{t("stream.messagesN", { count: total, n: f.num(total) })}</span>
+        {!superStream && streams[0] && <span className="mono">{f.num(streams[0].first)}–{f.num(Math.max(streams[0].next - 1, 0))}</span>}
+        <span>{t("queue.unackedN", { n: f.num(view?.unacked ?? 0) })}</span>
+      </div>
+      {badges.length > 0 && <div className="n-badges">{badges.map((b) => <span key={b}>{b}</span>)}</div>}
+      <ProblemMarker id={id} />
+    </div>
+  );
+}
+
 export function QueueNode({ id, selected }: NodeProps<TopoNode>) {
   const { t } = useTranslation();
   const f = useFormat();
   const q = useEditor((s) => s.scenario.topology.queues.find((e) => e.id === id));
   const view = useSim((s) => s.snap?.queues[id]);
   if (!q) return null;
+  if (q.type === "stream" || q.type === "super-stream") return <StreamNode id={id} q={q} selected={selected} />;
   const ready = view?.ready ?? 0;
   const unacked = view?.unacked ?? 0;
   const shown = Math.min(ready, VISIBLE_CAPSULES);

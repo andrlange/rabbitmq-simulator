@@ -11,7 +11,7 @@ export interface LintHint {
   target: string;
   code:
     | "queue.unbounded" | "exchange.noRoute" | "producer.keyUnroutable" | "consumer.unlimitedPrefetch" | "consumer.autoAckFailures"
-    | "consumer.nackLoop" | "queue.classicPoison";
+    | "consumer.nackLoop" | "queue.classicPoison" | "stream.noRetention" | "consumer.streamAutoAck";
   params: Record<string, string>;
 }
 
@@ -20,6 +20,12 @@ export function lint(s: Scenario): LintHint[] {
   const incoming = new Set(flowEdges(s).map(([, b]) => b));
 
   for (const q of s.topology.queues) {
+    if (q.type === "stream" || q.type === "super-stream") {
+      // Consumers never remove messages from a stream: only retention does.
+      // https://www.rabbitmq.com/docs/streams#retention
+      if (q.maxLengthBytes === null && q.maxAge === null) hints.push({ target: q.id, code: "stream.noRetention", params: { name: q.name } });
+      continue;
+    }
     const consumed = s.clients.consumers.some((c) => c.queue === q.id && c.active);
     const bounded = q.messageTtl !== null || q.maxLength !== null || q.maxLengthBytes !== null;
     if (incoming.has(q.id) && !consumed && !bounded) hints.push({ target: q.id, code: "queue.unbounded", params: { name: q.name } });
@@ -49,6 +55,9 @@ export function lint(s: Scenario): LintHint[] {
     if (!c.autoAck && c.prefetch === 0) hints.push({ target: c.id, code: "consumer.unlimitedPrefetch", params: { name: c.name } });
     if (c.autoAck && c.failureRate > 0) hints.push({ target: c.id, code: "consumer.autoAckFailures", params: { name: c.name } });
     const q = s.topology.queues.find((x) => x.id === c.queue);
+    if (q && (q.type === "stream" || q.type === "super-stream") && (c.autoAck || c.prefetch === 0)) {
+      hints.push({ target: c.id, code: "consumer.streamAutoAck", params: { name: c.name } });
+    }
     if (!q || c.autoAck || c.failureRate === 0 || c.onFailure === "reject") continue;
     // https://www.rabbitmq.com/docs/quorum-queues#when-is-delivery-count-incremented
     if (q.type === "quorum" && c.onFailure === "requeue" && isAvailable("qq.acquiredCount", s.rabbitmqVersion) && q.delayedRetry === null) {
