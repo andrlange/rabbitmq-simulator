@@ -192,6 +192,7 @@ export function QueueNode({ id, selected }: NodeProps<TopoNode>) {
   const f = useFormat();
   const q = useEditor((s) => s.scenario.topology.queues.find((e) => e.id === id));
   const view = useSim((s) => s.snap?.queues[id]);
+  const deleted = useSim((s) => s.snap?.deletedQueues[id]);
   if (!q) return null;
   if (q.type === "stream" || q.type === "super-stream") return <StreamNode id={id} q={q} selected={selected} />;
   const ready = view?.ready ?? 0;
@@ -206,10 +207,13 @@ export function QueueNode({ id, selected }: NodeProps<TopoNode>) {
   if (q.deadLetterExchange !== null) badges.push("DLX");
   if (q.type === "quorum" && view !== undefined && view.deliveryLimit !== null) badges.push(t("queue.limitBadge", { n: view.deliveryLimit }));
   if (q.singleActiveConsumer) badges.push("SAC");
+  if (q.exclusive) badges.push(t("queue.exclusiveBadge"));
+  if (q.autoDelete) badges.push(t("queue.autoDeleteBadge"));
+  if (q.expires !== null) badges.push(t("queue.expiresBadge", { time: f.ms(q.expires) }));
   if (q.delayedRetry !== null) badges.push(t("queue.retryBadge"));
   const delayed = view?.delayed ?? 0;
   return (
-    <div className={`n n-queue ${q.type}${selected ? " sel" : ""}`}>
+    <div className={`n n-queue ${q.type}${selected ? " sel" : ""}${deleted !== undefined ? " deleted" : ""}`}>
       <div className="n-head">
         <span className="n-name">{view?.name ?? (q.name || t("queue.serverNamed"))}</span>
         <span className="n-tag">{q.type}</span>
@@ -232,6 +236,7 @@ export function QueueNode({ id, selected }: NodeProps<TopoNode>) {
         {delayed > 0 && <span>{t("queue.delayedN", { n: f.num(delayed) })}</span>}
       </div>
       {badges.length > 0 && <div className="n-badges">{badges.map((b) => <span key={b}>{b}</span>)}</div>}
+      {deleted !== undefined && <span className="node-place bad">{t(`queue.deleted.${deleted}`)}</span>}
       <QueuePlace id={id} />
       <ProblemMarker id={id} />
     </div>

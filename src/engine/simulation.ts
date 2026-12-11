@@ -3,8 +3,10 @@
  * the discrete-event scheduler. Pure and deterministic; the UI drives the
  * virtual clock from a Web Worker.
  */
-import { type AlarmResource, type BrokerEvent, Broker, type DeclareWarning, type Delivery, DIRECT_REPLY_TO, EVENT_EXCHANGE, type StreamConsumeOptions } from "./broker";
-import { isAvailable } from "./features";
+import {
+  type AlarmResource, type BrokerEvent, Broker, type DeclareWarning, type Delivery, DIRECT_REPLY_TO, EVENT_EXCHANGE, type QueueDeleteReason, type StreamConsumeOptions,
+} from "./broker";
+import { featureStatus, isAvailable } from "./features";
 import { AmqpError, type BindingDef, type HeaderValue, type MessageProperties } from "./model";
 import type { OffsetSpec, StreamQueue } from "./queues/stream";
 import type { QueuedMessage } from "./queues/queue";
@@ -63,7 +65,8 @@ export type TraceType =
   | "unroutable-released" | "subscribed" | "link-transferred" | "link-dropped" | "link-done" | "link-error"
   | "node-state" | "partition" | "leader-lost" | "leader-elected" | "quorum-lost" | "mirror-promoted" | "mirror-added"
   | "member-added" | "member-removed" | "node-restarted" | "messages-lost" | "queue-unavailable"
-  | "client-disconnected" | "client-reconnected" | "consumer-waiting" | "rpc-reply" | "rpc-received";
+  | "client-disconnected" | "client-reconnected" | "consumer-waiting" | "rpc-reply" | "rpc-received"
+  | "queue-deleted" | "queue-redeclared" | "tx-committed" | "tx-rolled-back";
 
 export interface TraceEvent {
   seq: number;
@@ -196,6 +199,8 @@ export interface ConsumerView {
 export interface SimState {
   time: number;
   queues: Record<string, QueueView>;
+  /** Queues the broker deleted by itself (x-expires, auto-delete, exclusive), by queue id. */
+  deletedQueues: Record<string, QueueDeleteReason>;
   producers: Record<string, ProducerView>;
   consumers: Record<string, ConsumerView>;
   /** Messages routed through each binding. */
@@ -237,6 +242,8 @@ interface ProducerRt {
   replyTo: string | null;
   pending: Map<string, number>;
   latencySum: number;
+  /** Messages published in the open transaction, sent at tx.commit. */
+  tx: Array<{ key: string; props: MessageProperties }>;
 }
 
 interface ConsumerRt {
@@ -310,6 +317,8 @@ export interface LinkView {
 
 /** Time a client waits before it reconnects after losing its node, in ms. */
 const RECONNECT_MS = 3000;
+/** Connection that declares the topology (never closes). */
+const DECLARING_CONNECTION = "declarer";
 
 /** Feature that a client protocol needs, or null for protocols every version has. */
 function protocolFeature(p: ClientProtocol): FeatureId | null {
@@ -368,6 +377,8 @@ export class Simulation {
   private readonly bindingIdByKey = new Map<string, string>();
   private readonly bindingHits = new Map<string, number>();
   private readonly queueCounters = new Map<string, QueueCounters>();
+  /** Queues the broker deleted by itself, by queue id. */
+  private deleted: Record<string, QueueDeleteReason> = {};
   private readonly producers = new Map<string, ProducerRt>();
   private readonly consumers = new Map<string, ConsumerRt>();
   private readonly links = new Map<string, LinkRt>();
@@ -658,7 +669,7 @@ export class Simulation {
         this.issue(q.id, "warning", "dlx.missing");
       }
       try {
-        const r = this.broker.declareQueue({ name: q.name, durable: q.durable, arguments: effectiveQueueArguments(s, q).args });
+        const r = this.declareQueueSpec(q, this.ownerOf(q));
         this.warnings(q.id, r.warnings);
         this.queueNames.set(q.id, r.name);
         this.queueIdByName.set(r.name, q.id);
@@ -716,6 +727,8 @@ export class Simulation {
         rt.subscription = queueName;
         if (queueName === null) continue;
       }
+      // https://www.rabbitmq.com/docs/consumer-prefetch: global QoS is deprecated from 3.13.
+      if (spec.globalQos && featureStatus("consumer.globalQos", s.rabbitmqVersion) === "deprecated") this.issue(spec.id, "warning", "consumer.globalQosDeprecated");
       if (spec.active && this.cluster === null) this.startConsumer(rt);
     }
 
@@ -746,7 +759,7 @@ export class Simulation {
         spec, exchange, sent: 0, keyIndex: 0, partitions: superSpec ? superSpec.partitions : null, hashedKey: null,
         view: { published: 0, unroutable: 0, returned: 0, nacked: 0, stopped: exchange === null, blocked: false, node: null, replies: 0, replyLatency: null },
         delayedExchange: s.topology.exchanges.some((x) => x.id === spec.exchange && x.type === "x-delayed-message"),
-        replyTag: null, replyTo: null, pending: new Map(), latencySum: 0,
+        replyTag: null, replyTo: null, pending: new Map(), latencySum: 0, tx: [],
       };
       this.producers.set(spec.id, rt);
       if (exchange !== null) this.setupReplies(rt);
@@ -906,6 +919,37 @@ export class Simulation {
     if (filterValue !== undefined) props.headers = { ...props.headers, "x-stream-filter-value": filterValue };
 
     p.sent++;
+    const last = spec.limit !== null && p.sent >= spec.limit;
+    if (transactional(spec)) {
+      // Inside a transaction the broker holds the messages until tx.commit.
+      // https://www.rabbitmq.com/docs/semantics#tx
+      p.tx.push({ key, props });
+      if (p.tx.length >= (spec.txSize ?? 1) || last) this.endTransaction(p, node);
+    } else {
+      this.send(p, key, props, node);
+    }
+    if (last) p.view.stopped = true;
+  }
+
+  /** tx.commit (or tx.rollback): the held messages are routed now, or dropped. */
+  private endTransaction(p: ProducerRt, node: string | null): void {
+    const batch = p.tx;
+    p.tx = [];
+    if (batch.length === 0) return;
+    if (p.spec.txRollback > 0 && this.rng.next() < p.spec.txRollback) {
+      this.record("tx-rolled-back", null, { producer: p.spec.name, count: batch.length });
+      return;
+    }
+    this.record("tx-committed", null, { producer: p.spec.name, count: batch.length });
+    for (const m of batch) {
+      if (p.view.stopped) break;
+      this.send(p, m.key, m.props, node);
+    }
+  }
+
+  private send(p: ProducerRt, key: string, props: MessageProperties, node: string | null): void {
+    const spec = p.spec;
+    if (p.exchange === null) return;
     this.publishing = p;
     const cluster = this.cluster;
     if (cluster && node !== null) this.broker.writeGate = (q) => cluster.canWrite(q, node);
@@ -928,7 +972,6 @@ export class Simulation {
       this.publishing = null;
       if (cluster) this.broker.writeGate = (q) => cluster.writable(q);
     }
-    if (spec.limit !== null && p.sent >= spec.limit) p.view.stopped = true;
   }
 
   // --------------------------------------------------------------- cluster
@@ -972,6 +1015,50 @@ export class Simulation {
           replicas: q.replicas, azPlacement: q.azPlacement && isAvailable("qq.azPlacement", v), mirroring: kind === "mirrored" ? this.mirroringOf(q) : null,
         });
       }
+    }
+  }
+
+  private declareQueueSpec(q: QueueSpec, connection: string): { name: string; warnings: DeclareWarning[] } {
+    // A server-named queue gets a new name each time it is declared.
+    return this.broker.declareQueue(
+      { name: q.name, durable: q.durable, exclusive: q.exclusive, autoDelete: q.autoDelete, arguments: effectiveQueueArguments(this.scenario, q).args },
+      connection,
+    );
+  }
+
+  /**
+   * Connection that declares a queue: an exclusive queue belongs to its first consumer
+   * (the client that declares and consumes it); the others use a declaring connection.
+   */
+  private ownerOf(q: QueueSpec): string {
+    if (!q.exclusive) return DECLARING_CONNECTION;
+    return this.scenario.clients.consumers.find((c) => c.queue === q.id)?.id ?? DECLARING_CONNECTION;
+  }
+
+  /** A client declares a queue again before consuming (after x-expires, auto-delete or exclusive deletion). */
+  private redeclare(queueId: string, connection: string): void {
+    const q = this.scenario.topology.queues.find((x) => x.id === queueId);
+    if (!q || !(queueId in this.deleted)) return;
+    try {
+      const r = this.declareQueueSpec(q, q.exclusive ? connection : DECLARING_CONNECTION);
+      delete this.deleted[queueId];
+      this.queueNames.set(queueId, r.name);
+      this.queueIdByName.set(r.name, queueId);
+      for (const c of this.consumers.values()) if (c.spec.queue === queueId && c.queueName !== null) c.queueName = r.name;
+      this.placeQueues();
+      for (const b of this.scenario.topology.bindings) {
+        if (b.destination !== queueId) continue;
+        const source = this.scenario.topology.exchanges.find((x) => x.id === b.source)?.name;
+        if (source === undefined) continue;
+        try {
+          this.broker.bind({ source, destination: r.name, destinationType: "queue", routingKey: b.routingKey, arguments: b.arguments });
+        } catch {
+          // The exchange is gone or refuses the binding: the initial build already reported it.
+        }
+      }
+      this.record("queue-redeclared", null, { queue: r.name, client: this.clientName(connection) });
+    } catch (e) {
+      this.issue(queueId, "error", "amqp", describeError(e));
     }
   }
 
@@ -1198,6 +1285,7 @@ export class Simulation {
 
   private startConsumer(c: ConsumerRt): void {
     if (c.queueName === null) return;
+    if (c.spec.queue !== null) this.redeclare(c.spec.queue, c.spec.id);
     const targets = (c.subscription === null && c.spec.queue !== null ? this.superPartitions.get(c.spec.queue) : undefined) ?? [c.queueName];
     this.record("consumer-started", null, { consumer: c.spec.name, queue: c.queueName });
     for (const [i, queue] of targets.entries()) {
@@ -1212,6 +1300,9 @@ export class Simulation {
           priority: c.spec.priority,
           ...(c.stream ? { stream: this.streamOptions(c.spec) } : {}),
           onDelivery: (d) => this.onDelivery(c, d),
+          connection: c.spec.id,
+          exclusive: c.spec.exclusive,
+          globalQos: c.spec.globalQos && isAvailable("consumer.globalQos", this.scenario.rabbitmqVersion),
         });
       } catch (e) {
         // The broker refused the consumer (e.g. auto-ack on a stream): the channel closes.
@@ -1261,6 +1352,8 @@ export class Simulation {
     }
     this.record("consumer-cancelled", null, { consumer: c.spec.name });
     if (lost > 0) this.record("client-dropped", null, { consumer: c.spec.name, count: lost });
+    // The client closes its connection: exclusive queues it declared go with it.
+    this.broker.closeConnection(c.spec.id);
   }
 
   private processNext(c: ConsumerRt): void {
@@ -1489,6 +1582,12 @@ export class Simulation {
         break;
       case "reply-delivered":
         break;
+      case "queue-deleted": {
+        const id = this.queueIdByName.get(e.queue);
+        if (id !== undefined) this.deleted[id] = e.reason;
+        this.record("queue-deleted", null, { queue: e.queue, reason: e.reason, count: e.messages });
+        break;
+      }
       case "queue-unavailable": {
         const c = this.counters(e.queue);
         if (c) c.rejectedPublish++;
@@ -1632,6 +1731,7 @@ export class Simulation {
 
   state(): SimState {
     const queues: Record<string, QueueView> = {};
+    const deletedQueues = { ...this.deleted };
     for (const [id, name] of this.queueNames) {
       const c = this.queueCounters.get(id);
       if (!c) continue;
@@ -1682,6 +1782,7 @@ export class Simulation {
     return {
       time: this.scheduler.now,
       queues,
+      deletedQueues,
       producers,
       consumers,
       bindings: Object.fromEntries(this.bindingHits),
@@ -1723,7 +1824,13 @@ function autoAckOf(c: ConsumerSpec): boolean {
 /** Publisher confirms: MQTT QoS 1 (PUBACK) and the stream protocol always confirm. */
 function confirmsOf(p: ProducerSpec): boolean {
   if (isMqtt(p.protocol)) return p.mqttQos === 1;
-  return p.protocol === "stream" ? true : p.confirms;
+  // A channel is either transactional or in confirm mode, never both.
+  return p.protocol === "stream" ? true : p.confirms && !transactional(p);
+}
+
+/** AMQP 0-9-1 transactions (tx.select); other protocols have none. */
+function transactional(p: ProducerSpec): boolean {
+  return p.protocol === "amqp091" && p.txSize !== null;
 }
 
 /** Formats a header value compactly for display (used by inspectors and exports). */

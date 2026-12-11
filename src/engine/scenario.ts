@@ -42,6 +42,12 @@ export interface QueueSpec {
   name: string;
   type: QueueType;
   durable: boolean;
+  /** Exclusive: belongs to the connection of its first consumer, deleted when it closes. */
+  exclusive: boolean;
+  /** Auto-delete: deleted when its last consumer is cancelled. */
+  autoDelete: boolean;
+  /** x-expires in ms: deleted after being unused this long. */
+  expires: number | null;
   messageTtl: number | null;
   maxLength: number | null;
   maxLengthBytes: number | null;
@@ -155,6 +161,10 @@ export interface ProducerSpec {
   reconnect: boolean;
   /** RPC client: reply_to is direct reply-to ("amq.rabbitmq.reply-to"), a queue id, or none. */
   replyTo: string | null;
+  /** AMQP 0-9-1 transactions: tx.commit after this many messages, or null for none. */
+  txSize: number | null;
+  /** Share of transactions rolled back instead of committed (0 to 1). */
+  txRollback: number;
 }
 
 export interface ConsumerSpec {
@@ -203,6 +213,10 @@ export interface ConsumerSpec {
   reconnect: boolean;
   /** RPC server: answers every processed message that carries reply_to. */
   reply: boolean;
+  /** basic.consume exclusive: the only consumer of the queue. */
+  exclusive: boolean;
+  /** basic.qos global: prefetch shared by the channel (deprecated from 3.13). */
+  globalQos: boolean;
 }
 
 /**
@@ -382,7 +396,7 @@ export function defaultExchange(id: string, name: string): ExchangeSpec {
 
 export function defaultQueue(id: string, name: string): QueueSpec {
   return {
-    id, name, type: "classic", durable: true, messageTtl: null, maxLength: null, maxLengthBytes: null, overflow: null,
+    id, name, type: "classic", durable: true, exclusive: false, autoDelete: false, expires: null, messageTtl: null, maxLength: null, maxLengthBytes: null, overflow: null,
     maxPriority: null, deadLetterExchange: null, deadLetterRoutingKey: null, lazy: false, singleActiveConsumer: false,
     deliveryLimit: null, deadLetterStrategy: "at-most-once", delayedRetry: null, consumerTimeout: null,
     maxAge: null, maxSegmentSizeBytes: null, partitions: ["0", "1", "2"], initialOffset: null, extraArguments: {},
@@ -394,7 +408,7 @@ export function defaultProducer(id: string, name: string): ProducerSpec {
   return {
     id, name, exchange: null, routingKeys: [""], pattern: "constant", rate: 1, burstSize: 10, burstIntervalMs: 5000,
     limit: null, bodySize: 1024, persistent: true, priority: null, expiration: null, headers: {}, mandatory: false, confirms: true, delayMs: null,
-    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, node: null, reconnect: true, replyTo: null,
+    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, node: null, reconnect: true, replyTo: null, txSize: null, txRollback: 0,
   };
 }
 
@@ -403,7 +417,7 @@ export function defaultConsumer(id: string, name: string): ConsumerSpec {
     id, name, queue: null, prefetch: 10, autoAck: false, processingMs: 500, processing: "fixed",
     failureRate: 0, onFailure: "requeue", priority: 0, active: true,
     offset: "default", offsetValue: 0, filters: [], matchUnfiltered: false, group: null, singleActive: false, trackOffsets: false,
-    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, node: null, reconnect: true, reply: false,
+    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, node: null, reconnect: true, reply: false, exclusive: false, globalQos: false,
   };
 }
 
@@ -428,6 +442,7 @@ export function queueArguments(s: Scenario, q: QueueSpec): Arguments {
   if (q.deadLetterRoutingKey !== null) args["x-dead-letter-routing-key"] = q.deadLetterRoutingKey;
   if (q.lazy) args["x-queue-mode"] = "lazy";
   if (q.type === "stream" || q.type === "super-stream") return streamArguments(q);
+  if (q.expires !== null) args["x-expires"] = q.expires;
   if (q.type !== "classic") args["x-queue-type"] = q.type;
   if (q.singleActiveConsumer) args["x-single-active-consumer"] = true;
   if (q.type === "quorum") {
@@ -590,6 +605,7 @@ export function parseScenario(input: unknown): ParseResult {
     if (id === null) continue;
     queues.push({
       id, name: str(o, "name", ""), durable: bool(o, "durable", true),
+      exclusive: bool(o, "exclusive", false), autoDelete: bool(o, "autoDelete", false), expires: intOrNull(o, "expires", 1),
       messageTtl: intOrNull(o, "messageTtl"), maxLength: intOrNull(o, "maxLength"), maxLengthBytes: intOrNull(o, "maxLengthBytes"),
       overflow: o["overflow"] === null ? null : OVERFLOW_MODES.find((m) => m === o["overflow"]) ?? null,
       maxPriority: intOrNull(o, "maxPriority"), deadLetterExchange: strOrNull(o, "deadLetterExchange"),
@@ -620,6 +636,7 @@ export function parseScenario(input: unknown): ParseResult {
       filterValues: stringsOf(o["filterValues"], []), superStreamRouting: o["superStreamRouting"] === "key" ? "key" : "hash",
       protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
       node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true), replyTo: strOrNull(o, "replyTo"),
+      txSize: intOrNull(o, "txSize", 1), txRollback: num(o, "txRollback", 0, 0, 1),
     });
   }
   const consumers: ConsumerSpec[] = [];
@@ -638,6 +655,7 @@ export function parseScenario(input: unknown): ParseResult {
       protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), subscribeTo: strOrNull(o, "subscribeTo"),
       topicFilters: stringsOf(o["topicFilters"], ["#"]), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
       node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true), reply: bool(o, "reply", false),
+      exclusive: bool(o, "exclusive", false), globalQos: bool(o, "globalQos", false),
     });
   }
 

@@ -135,11 +135,12 @@ function queueTypeOptions(t: TFunction, v: Scenario["rabbitmqVersion"]): Array<O
 function changeQueueType(e: QueueSpec, o: QueueType, s: Scenario): void {
   const wasSuper = e.type === "super-stream";
   e.type = o;
-  if (o !== "classic") { e.durable = true; e.lazy = false; }
+  if (o !== "classic") { e.durable = true; e.lazy = false; e.exclusive = false; e.autoDelete = false; }
   if (o === "quorum") { if (e.overflow === "reject-publish-dlx") e.overflow = null; e.maxPriority = null; }
   if (isStreamType(o)) {
     e.messageTtl = null; e.maxLength = null; e.overflow = null; e.maxPriority = null; e.deadLetterExchange = null; e.deadLetterRoutingKey = null;
     e.singleActiveConsumer = false; e.deliveryLimit = null; e.delayedRetry = null; e.consumerTimeout = null; e.deadLetterStrategy = "at-most-once";
+    e.expires = null;
   } else { e.maxAge = null; e.maxSegmentSizeBytes = null; }
   // Only super streams are producer targets; bindings and dead-letter targets cannot point at one.
   if (o === "super-stream") {
@@ -391,6 +392,7 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
   const f = useFormat();
   const v = s.rabbitmqVersion;
   const view = useSim((st) => st.snap?.queues[q.id]);
+  const deletedReason = useSim((st) => st.snap?.deletedQueues[q.id]);
   const rate = useSim((st) => st.rates[q.id]);
   const set = (fn: (e: QueueSpec) => void): void => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) fn(e); });
   const quorum = q.type === "quorum";
@@ -432,6 +434,7 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
           {quorum && q.deadLetterStrategy === "at-least-once" && <Stat label={t("metrics.pendingDeadLetters")} value={f.num(view?.pendingDeadLetters ?? 0)} />}
         </dl>
         {q.singleActiveConsumer && <p className="muted">{t("insp.activeConsumer", { name: activeName ?? t("insp.none") })}</p>}
+        {deletedReason !== undefined && <p className="note">{t(`insp.deleted.${deletedReason}`)}</p>}
         <h4>{t("insp.messages")}</h4>
         <MessageList queueId={q.id} messages={view?.messages ?? []} />
         <button type="button" className="ctl small" onClick={() => simSend({ type: "purge", queueId: q.id })} disabled={(view?.ready ?? 0) === 0}>
@@ -445,6 +448,18 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
           onChange={(o) => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) changeQueueType(e, o, d); })}
         />
         <CheckField label={t("insp.durable")} info="durable" checked={q.durable} disabled={quorum} hint={quorum ? t("insp.quorumDurable") : undefined} onChange={(b) => set((e) => { e.durable = b; })} />
+        <CheckField
+          label={t("insp.exclusive")} info="exclusiveQueue" checked={q.exclusive} disabled={quorum}
+          hint={quorum ? t("insp.classicOnly") : t("insp.exclusiveHint")} onChange={(b) => set((e) => { e.exclusive = b; })}
+        />
+        <CheckField
+          label={t("insp.autoDelete")} info="autoDelete" checked={q.autoDelete} disabled={quorum}
+          hint={quorum ? t("insp.classicOnly") : undefined} onChange={(b) => set((e) => { e.autoDelete = b; })}
+        />
+        <NumberField
+          label={t("insp.expires")} info="queueExpires" unit="ms" min={1} nullable placeholder={t("insp.never")} value={q.expires}
+          onCommit={(n) => set((e) => { e.expires = n; })}
+        />
         <NumberField
           label={t("insp.messageTtl")} info="messageTtl" unit="ms" nullable placeholder={t("insp.unlimited")} value={q.messageTtl}
           disabled={ttlGate !== null} hint={ttlGate ?? undefined} onCommit={(n) => set((e) => { e.messageTtl = n; })}
@@ -635,6 +650,7 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
   const patternOptions: Array<Option<ProducerPattern>> = PRODUCER_PATTERNS.map((v) => ({ value: v, label: t(`producer.pattern.${v}`) }));
   const toSuper = p.exchange !== null && isSuperStream(s, p.exchange);
   const filterGate = gateReason(t, "stream.filter.bloom", s.rabbitmqVersion);
+  const tx = p.protocol === "amqp091" ? p.txSize : null;
   return (
     <>
       <Section title={t("insp.live")}>
@@ -712,10 +728,25 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
         {p.protocol === "amqp10" && <p className="muted">{t("insp.amqp10Released")}</p>}
         {p.protocol === "stomp" && <p className="muted">{t("insp.stompDestination", { destination: stompDestination(s, p.exchange, p.routingKeys[0] ?? "") })}</p>}
         <CheckField
-          label={t("insp.confirms")} info="confirms" checked={isMqtt(p.protocol) ? p.mqttQos === 1 : p.protocol === "stream" || p.confirms}
-          disabled={isMqtt(p.protocol) || p.protocol === "stream"} hint={isMqtt(p.protocol) || p.protocol === "stream" ? t("insp.setByProtocol") : undefined}
+          label={t("insp.confirms")} info="confirms" checked={isMqtt(p.protocol) ? p.mqttQos === 1 : p.protocol === "stream" || (p.confirms && tx === null)}
+          disabled={isMqtt(p.protocol) || p.protocol === "stream" || tx !== null}
+          hint={isMqtt(p.protocol) || p.protocol === "stream" ? t("insp.setByProtocol") : tx !== null ? t("insp.confirmsOrTx") : undefined}
           onChange={(v) => set((e) => { e.confirms = v; })}
         />
+        {p.protocol === "amqp091" && (
+          <>
+            <NumberField
+              label={t("insp.txSize")} info="transactions" min={1} nullable placeholder={t("insp.off")} value={p.txSize}
+              hint={t("insp.txSizeHint")} onCommit={(v) => set((e) => { e.txSize = v; })}
+            />
+            {tx !== null && (
+              <NumberField
+                label={t("insp.txRollback")} unit="%" max={100} value={Math.round(p.txRollback * 100)}
+                onCommit={(v) => set((e) => { e.txRollback = (v ?? 0) / 100; })}
+              />
+            )}
+          </>
+        )}
         <LinesField
           label={t("insp.filterValues")} info="streamFilter" value={p.filterValues} disabled={filterGate !== null}
           hint={filterGate ?? t("insp.filterValuesHint")} onCommit={(v) => set((e) => { e.filterValues = v.filter((x) => x !== ""); })}
@@ -823,6 +854,16 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
           label={t("insp.consumerPriority")} info="consumerPriority" min={-1000} max={1000} value={c.priority}
           onCommit={(v) => set((e) => { e.priority = v ?? 0; })}
         />
+        {!mqtt && (
+          <CheckField label={t("insp.exclusiveConsumer")} info="exclusiveConsumer" checked={c.exclusive} onChange={(v) => set((e) => { e.exclusive = v; })} />
+        )}
+        {c.protocol === "amqp091" && (
+          <CheckField
+            label={t("insp.globalQos")} info="globalQos" checked={c.globalQos}
+            hint={featureStatus("consumer.globalQos", s.rabbitmqVersion) === "deprecated" ? t("insp.globalQosDeprecated") : t("insp.globalQosHint")}
+            onChange={(v) => set((e) => { e.globalQos = v; })}
+          />
+        )}
         <CheckField label={t("insp.startActive")} checked={c.active} onChange={(v) => set((e) => { e.active = v; })} />
       </Section>
       {stream && (

@@ -169,8 +169,8 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [x] Publish: properties, per-message `expiration`, `mandatory` + basic.return, **publisher confirms**, CC/BCC
 - [x] Consume: push and `basic.get`, per-consumer **prefetch**, auto/manual ack, ack/nack/reject, `multiple`, requeue, cancel
 - [x] Dead lettering with `x-death` / `x-first-death-*` (≥3.7), reasons rejected/expired/maxlen, cycle detection
-- [ ] Consumer priority (`x-priority`), exclusive consumers, global QoS (deprecated ≥3.13), consumer timeout
-- [ ] Exclusive / auto-delete queues and `x-expires` (needs connections), transactions
+- [x] Consumer priority (`x-priority`), exclusive consumers, global QoS (deprecated ≥3.13), consumer timeout
+- [x] Exclusive / auto-delete queues and `x-expires` (needs connections), transactions
 - [x] **Direct reply-to** (`amq.rabbitmq.reply-to`), RPC pattern (client reply_to/correlation id, RPC server consumers)
 - [x] Policies and operator policies (priority, pattern, apply-to); "effective arguments" in the inspector
 - [x] Simulation runner: producers/consumers with profiles on the scheduler, Web Worker bridge (main-thread fallback)
@@ -240,7 +240,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
   canvas badges; demos: quorum failover, network partition, classic queue on a failed node, classic mirrored,
   stream replicas
 - [ ] Several clusters side by side (federation/shovel between them)
-- [ ] Exclusive queues bound to the declaring connection (needs connections, see M1)
+- [x] Exclusive queues bound to the declaring connection (needs connections, see M1)
 
 ### Cross-cutting
 - **Version selector** (3.5 … 4.4). On change: diff dialog "what changes for this scenario?"

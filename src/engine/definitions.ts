@@ -135,7 +135,7 @@ export function toDefinitions(s: Scenario): Record<string, unknown> {
     operator_policies: userPolicies(s, true),
     queues: [
       ...s.topology.queues.filter((q) => q.name !== "" && q.type !== "super-stream").map((q) => ({
-        name: q.name, vhost: VHOST, durable: q.durable, auto_delete: false, arguments: queueArguments(s, q),
+        name: q.name, vhost: VHOST, durable: q.durable, auto_delete: q.autoDelete, arguments: queueArguments(s, q),
       })),
       ...supers.queues,
     ],
@@ -302,8 +302,10 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
       qId.set(name, q.id);
       continue;
     }
-    const q: QueueSpec = { ...defaultQueue(id("q"), name), durable: o["durable"] !== false };
+    const q: QueueSpec = { ...defaultQueue(id("q"), name), durable: o["durable"] !== false, autoDelete: o["auto_delete"] === true };
     q.messageTtl = intArg(a, "x-message-ttl");
+    const expires = intArg(a, "x-expires");
+    q.expires = expires === 0 ? null : expires;
     q.maxLength = intArg(a, "x-max-length");
     q.maxLengthBytes = intArg(a, "x-max-length-bytes");
     q.maxPriority = intArg(a, "x-max-priority");

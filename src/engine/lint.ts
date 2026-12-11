@@ -29,7 +29,8 @@ export function lint(s: Scenario): LintHint[] {
     // Shovels drain their source queue; a stopping shovel (delete-after) does not count.
     const consumed = s.clients.consumers.some((c) => c.queue === q.id && c.active)
       || s.links.some((l) => l.kind === "shovel" && l.source === q.id && l.deleteAfter === null);
-    const bounded = q.messageTtl !== null || q.maxLength !== null || q.maxLengthBytes !== null;
+    // x-expires deletes an unused queue with its messages, so it cannot grow forever either.
+    const bounded = q.messageTtl !== null || q.maxLength !== null || q.maxLengthBytes !== null || q.expires !== null;
     if (incoming.has(q.id) && !consumed && !bounded) hints.push({ target: q.id, code: "queue.unbounded", params: { name: q.name } });
   }
 

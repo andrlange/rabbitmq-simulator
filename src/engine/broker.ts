@@ -42,6 +42,9 @@ export const DEFAULT_CONSUMER_TIMEOUT = 1_800_000;
 /** How often dead letters waiting under at-least-once are retried (model value). */
 const DEAD_LETTER_RETRY_MS = 1000;
 
+/** Why the broker deleted a queue by itself. */
+export type QueueDeleteReason = "expired" | "auto-delete" | "exclusive-owner-closed";
+
 export type BrokerEvent =
   | { type: "published"; time: number; messageId: number; exchange: string; routingKey: string }
   | { type: "routed"; time: number; messageId: number; queues: string[]; alternates: string[]; bindings: BindingDef[] }
@@ -49,6 +52,7 @@ export type BrokerEvent =
   | { type: "enqueued"; time: number; messageId: number; queue: string }
   | { type: "publish-rejected"; time: number; messageId: number; queue: string }
   | { type: "queue-unavailable"; time: number; messageId: number; queue: string }
+  | { type: "queue-deleted"; time: number; queue: string; reason: QueueDeleteReason; messages: number }
   | { type: "reply-delivered"; time: number; messageId: number; consumerTag: string }
   | { type: "messages-lost"; time: number; queue: string; count: number; cause: "node-down" | "unsynced-mirror" }
   | { type: "confirmed"; time: number; messageId: number; ack: boolean }
@@ -133,6 +137,12 @@ export interface ConsumeOptions {
   /** Stream consumers: where to start, filters, offset tracking. */
   stream?: StreamConsumeOptions;
   onDelivery?: (d: Delivery) => void;
+  /** Connection of the consumer (exclusive queues belong to one connection). */
+  connection?: string;
+  /** basic.consume exclusive: no other consumer on the queue while this one exists. */
+  exclusive?: boolean;
+  /** basic.qos global on the consumer's channel. */
+  globalQos?: boolean;
 }
 
 export interface StreamConsumeOptions {
@@ -176,6 +186,7 @@ interface Consumer {
   deliveredAt: Map<number, number>;
   onDelivery: ((d: Delivery) => void) | undefined;
   stream: StreamCursor | null;
+  connection: string | null;
 }
 
 export interface BrokerLimits {
@@ -294,6 +305,14 @@ export class Broker {
   private readonly roundRobin = new Map<string, number>();
   /** Single active consumer per queue. */
   private readonly activeConsumer = new Map<string, string>();
+  /** Exclusive queues: the connection that declared them. */
+  private readonly queueOwner = new Map<string, string>();
+  /** x-expires in ms per queue. */
+  private readonly queueExpires = new Map<string, number>();
+  /** Last use (declare, consume, cancel, basic.get) per queue with x-expires. */
+  private readonly lastUsed = new Map<string, number>();
+  /** Queues with an exclusive consumer (consumer tag). */
+  private readonly exclusiveConsumer = new Map<string, string>();
   /** Pending dead letters already reported (no repeated trace lines on retries). */
   private readonly reportedPending = new WeakSet<QueuedMessage>();
   private readonly listeners = new Set<(e: BrokerEvent) => void>();
@@ -324,7 +343,7 @@ export class Broker {
       this.exchanges.set(EVENT_EXCHANGE, { name: EVENT_EXCHANGE, type: "topic", durable: true, autoDelete: false, internal: false, arguments: {} });
     }
     this.consumers.set(GET_CONSUMER, {
-      tag: GET_CONSUMER, queue: "", prefetch: 0, autoAck: false, priority: 0, nextDeliveryTag: 1, unacked: new Map(), deliveredAt: new Map(), onDelivery: undefined, stream: null,
+      tag: GET_CONSUMER, queue: "", prefetch: 0, autoAck: false, priority: 0, nextDeliveryTag: 1, unacked: new Map(), deliveredAt: new Map(), onDelivery: undefined, stream: null, connection: null,
     });
   }
 
@@ -415,6 +434,9 @@ export class Broker {
       if (timeout === null || c.deliveredAt.size === 0) continue;
       take(Math.min(...c.deliveredAt.values()) + timeout);
     }
+    for (const [queue, expires] of this.queueExpires) {
+      if (!this.hasConsumers(queue)) take((this.lastUsed.get(queue) ?? this.now) + expires);
+    }
     return min;
   }
 
@@ -470,7 +492,12 @@ export class Broker {
     }
   }
 
-  declareQueue(def: Partial<QueueDef> = {}): DeclareResult {
+  /**
+   * queue.declare. `connection` is the declaring connection: an exclusive queue belongs to it,
+   * and other connections cannot declare, consume from or get from it.
+   * https://www.rabbitmq.com/docs/queues#exclusive-queues
+   */
+  declareQueue(def: Partial<QueueDef> = {}, connection?: string): DeclareResult {
     const warnings: DeclareWarning[] = [];
     let name = def.name ?? "";
     if (name === "") name = `amq.gen-${this.rng.id(22)}`;
@@ -481,9 +508,11 @@ export class Broker {
 
     const existing = this.queues.get(name) ?? this.streams.get(name);
     if (existing) {
-      if (existing.def.durable !== full.durable || !sameJson(existing.def.arguments, full.arguments)) {
+      this.checkOwner(name, connection);
+      if (existing.def.durable !== full.durable || existing.def.autoDelete !== full.autoDelete || !sameJson(existing.def.arguments, full.arguments)) {
         throw new AmqpError(ReplyCode.PRECONDITION_FAILED, `inequivalent arg for queue '${name}'`);
       }
+      this.touch(name);
       return { name, warnings };
     }
 
@@ -500,8 +529,77 @@ export class Broker {
       return { name, warnings };
     }
     const settings = this.resolveSettings(type, full.arguments, warnings);
+    // https://www.rabbitmq.com/docs/ttl#queue-ttl: a positive integer in ms.
+    const expires = full.arguments["x-expires"];
+    if (expires !== undefined && (typeof expires !== "number" || !Number.isInteger(expires) || expires <= 0)) {
+      throw new AmqpError(ReplyCode.PRECONDITION_FAILED, `invalid arg 'x-expires' for queue '${name}': ${JSON.stringify(expires)}`);
+    }
     this.queues.set(name, new MessageQueue(full, settings));
+    if (full.exclusive && connection !== undefined) this.queueOwner.set(name, connection);
+    if (typeof expires === "number") {
+      this.queueExpires.set(name, expires);
+      this.lastUsed.set(name, this.now);
+    }
     return { name, warnings };
+  }
+
+  /** Exclusive queues refuse every other connection. */
+  private checkOwner(queue: string, connection: string | undefined): void {
+    const owner = this.queueOwner.get(queue);
+    if (owner !== undefined && owner !== connection) {
+      throw new AmqpError(ReplyCode.RESOURCE_LOCKED, `cannot obtain exclusive access to locked queue '${queue}' in vhost '/'`);
+    }
+  }
+
+  /** Marks a queue as used now (x-expires counts from the last use). */
+  private touch(queue: string): void {
+    if (this.lastUsed.has(queue)) this.lastUsed.set(queue, this.now);
+  }
+
+  private hasConsumers(queue: string): boolean {
+    for (const c of this.consumers.values()) if (c.queue === queue) return true;
+    return false;
+  }
+
+  /** Connection of an exclusive queue, if it has one. */
+  queueOwnerOf(queue: string): string | null {
+    return this.queueOwner.get(queue) ?? null;
+  }
+
+  /** x-expires of a queue in ms, or null. */
+  expiresOf(queue: string): number | null {
+    return this.queueExpires.get(queue) ?? null;
+  }
+
+  /**
+   * A connection closes: its exclusive queues are deleted.
+   * https://www.rabbitmq.com/docs/queues#exclusive-queues
+   */
+  closeConnection(connection: string): void {
+    // Deleting from a Map while iterating it is safe.
+    for (const [queue, owner] of this.queueOwner) {
+      if (owner !== connection) continue;
+      for (const c of this.consumers.values()) if (c.queue === queue) this.consumers.delete(c.tag);
+      this.removeQueue(queue, "exclusive-owner-closed");
+    }
+  }
+
+  /** Deletes a queue the broker removes by itself; its messages are gone. */
+  private removeQueue(queue: string, reason: QueueDeleteReason): void {
+    const q = this.queues.get(queue);
+    if (!q) return;
+    const messages = q.readyCount + this.unackedCount(queue);
+    this.deleteQueue(queue);
+    this.emit({ type: "queue-deleted", time: this.now, queue, reason, messages });
+    this.checkAlarms();
+  }
+
+  /** Queues with x-expires that have been unused long enough. */
+  private expireUnused(): void {
+    for (const [queue, expires] of this.queueExpires) {
+      const last = this.lastUsed.get(queue) ?? this.now;
+      if (!this.hasConsumers(queue) && this.now >= last + expires) this.removeQueue(queue, "expired");
+    }
   }
 
   /**
@@ -791,6 +889,7 @@ export class Broker {
     }
     this.queues.delete(queueName);
     this.streams.delete(queueName);
+    for (const m of [this.queueOwner, this.queueExpires, this.lastUsed, this.exclusiveConsumer, this.activeConsumer]) m.delete(queueName);
     this.brokerEvent("queue.deleted", { name: queueName });
   }
 
@@ -1115,8 +1214,18 @@ export class Broker {
     if (queueName === DIRECT_REPLY_TO) return this.consumeReplies(opts);
     const stream = this.streams.get(queueName);
     if (!stream) this.requireQueue(queueName);
+    this.checkOwner(queueName, opts.connection);
+    // Quorum queues and streams do not support a channel-wide (global) prefetch: the channel fails.
+    // https://www.rabbitmq.com/docs/quorum-queues#global-qos
+    if (opts.globalQos === true && (stream !== undefined || this.queues.get(queueName)?.type === "quorum")) {
+      throw new AmqpError(ReplyCode.NOT_IMPLEMENTED, `queue '${queueName}' does not support global qos`);
+    }
     const tag = opts.consumerTag ?? `amq.ctag-${this.nextConsumerId++}`;
     if (this.consumers.has(tag)) throw new AmqpError(ReplyCode.NOT_ALLOWED, `consumer tag '${tag}' already in use`);
+    // https://www.rabbitmq.com/docs/consumers#exclusivity
+    if (this.exclusiveConsumer.has(queueName) || (opts.exclusive === true && this.hasConsumers(queueName))) {
+      throw new AmqpError(ReplyCode.ACCESS_REFUSED, `queue '${queueName}' in vhost '/' in exclusive use`);
+    }
     let cursor: StreamCursor | null = null;
     if (stream) {
       // AMQP 0-9-1 stream consumers need manual acknowledgements and a prefetch (the credit).
@@ -1137,8 +1246,10 @@ export class Broker {
     this.consumers.set(tag, {
       tag, queue: queueName, prefetch: opts.prefetch ?? 0, autoAck: opts.autoAck ?? false,
       priority: isAvailable("consumer.priority", this.version) ? Math.trunc(opts.priority ?? 0) : 0,
-      nextDeliveryTag: 1, unacked: new Map(), deliveredAt: new Map(), onDelivery: opts.onDelivery, stream: cursor,
+      nextDeliveryTag: 1, unacked: new Map(), deliveredAt: new Map(), onDelivery: opts.onDelivery, stream: cursor, connection: opts.connection ?? null,
     });
+    if (opts.exclusive === true) this.exclusiveConsumer.set(queueName, tag);
+    this.touch(queueName);
     this.brokerEvent("consumer.created", { consumer_tag: tag, queue: queueName, ack_required: !(opts.autoAck ?? false), prefetch_count: opts.prefetch ?? 0 });
     this.dispatch(queueName);
     this.checkAlarms();
@@ -1175,15 +1286,23 @@ export class Broker {
     this.consumers.delete(consumerTag);
     this.returnAll(c, "lost");
     if (this.activeConsumer.get(c.queue) === consumerTag) this.activeConsumer.delete(c.queue);
+    if (this.exclusiveConsumer.get(c.queue) === consumerTag) this.exclusiveConsumer.delete(c.queue);
+    this.touch(c.queue);
     this.brokerEvent("consumer.deleted", { consumer_tag: consumerTag, queue: c.queue });
-    this.dispatch(c.queue);
+    // An auto-delete queue goes away with its last consumer.
+    // https://www.rabbitmq.com/docs/queues#properties
+    const q = this.queues.get(c.queue);
+    if (q?.def.autoDelete === true && !this.hasConsumers(c.queue)) this.removeQueue(c.queue, "auto-delete");
+    else this.dispatch(c.queue);
     this.checkAlarms();
   }
 
   /** basic.get. Returns null if the queue is empty. */
-  get(queueName: string, autoAck = false): Delivery | null {
+  get(queueName: string, autoAck = false, connection?: string): Delivery | null {
     if (this.streams.has(queueName)) throw new AmqpError(ReplyCode.NOT_IMPLEMENTED, "basic.get is not supported on streams");
     const q = this.requireQueue(queueName);
+    this.checkOwner(queueName, connection);
+    this.touch(queueName);
     q.promoteDue(this.now);
     this.expireQueue(queueName, false);
     const qm = q.shift();
@@ -1253,6 +1372,7 @@ export class Broker {
       for (const p of q.takePendingDeadLetters()) this.deadLetter(q, p.qm, p.reason);
     }
     this.checkConsumerTimeouts();
+    this.expireUnused();
     this.dispatchAll();
     this.checkAlarms();
   }

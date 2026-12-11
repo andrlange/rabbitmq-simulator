@@ -411,6 +411,52 @@ export const CATALOG: CatalogEntry[] = [
     },
   },
 
+  {
+    id: "temporary-queues", area: "queues", requires: ["queue.exclusive", "queue.autoDelete", "queue.expires"],
+    title: { en: "Temporary queues", de: "Temporäre Queues" },
+    summary: {
+      en: "Each subscriber of a fanout exchange declares its own server-named, exclusive, auto-delete queue; a third queue expires when unused.",
+      de: "Jeder Subscriber eines Fanout Exchange deklariert seine eigene servergenannte, exklusive Auto-delete-Queue; eine dritte Queue verfällt, wenn sie ungenutzt bleibt.",
+    },
+    watch: {
+      en: "Stop a subscriber: its queue disappears with its messages. Start it again: it declares a new queue. The late-joiner queue is deleted after 8 s without a consumer.",
+      de: "Stoppe einen Subscriber: Seine Queue verschwindet mit ihren Nachrichten. Starte ihn wieder: Er deklariert eine neue Queue. Die Queue late-joiner wird nach 8 s ohne Consumer gelöscht.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Temporary queues");
+      const x = b.exchange("news", "fanout");
+      b.producer("newsroom", x, { rate: 2, persistent: false });
+      for (const name of ["reader-a", "reader-b"]) {
+        const q = b.queue("", { durable: false, exclusive: true, autoDelete: true });
+        b.bind(x, q);
+        b.consumer(name, q, { processingMs: 100 });
+      }
+      const late = b.queue("late-joiner", { durable: false, expires: 8000 });
+      b.bind(x, late);
+      b.consumer("late-reader", late, { active: false, processingMs: 100 });
+      return b.done();
+    },
+  },
+  {
+    id: "transactions", area: "queues", requires: ["amqp.transactions"],
+    title: { en: "Transactions", de: "Transaktionen" },
+    summary: {
+      en: "A producer publishes in transactions of five messages; one in five transactions is rolled back.",
+      de: "Ein Producer publiziert in Transaktionen zu je fünf Nachrichten; jede fünfte Transaktion wird zurückgerollt.",
+    },
+    watch: {
+      en: "Messages reach the queue in groups of five at tx.commit; rolled back messages never arrive. Compare with publisher confirms, the faster way to publish safely.",
+      de: "Nachrichten erreichen die Queue in Fünfergruppen beim tx.commit; zurückgerollte kommen nie an. Vergleiche mit Publisher Confirms, dem schnelleren Weg zum sicheren Publizieren.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Transactions");
+      const q = b.queue("ledger");
+      b.producerTo("bookkeeper", q, { rate: 5, txSize: 5, txRollback: 0.2 });
+      b.consumer("auditor", q, { processingMs: 150 });
+      return b.done();
+    },
+  },
+
   // ------------------------------------------------------------ streaming
   {
     id: "stream-replay", area: "streams", requires: ["queue.stream"],

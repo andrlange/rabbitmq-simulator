@@ -93,6 +93,10 @@ export function traceText(t: TFunction, e: TraceEvent): string {
     case "client-disconnected": return t("trace.clientDisconnected", { client: p["client"], node: p["node"] });
     case "client-reconnected": return t("trace.clientReconnected", { client: p["client"], node: p["node"] });
     case "consumer-waiting": return t("trace.consumerWaiting", { consumer: p["consumer"], queue: p["queue"] });
+    case "queue-deleted": return t(`trace.queueDeleted.${String(p["reason"])}`, { queue: p["queue"], count: p["count"] });
+    case "queue-redeclared": return t("trace.queueRedeclared", { queue: p["queue"], client: p["client"] });
+    case "tx-committed": return t("trace.txCommitted", { producer: p["producer"], count: p["count"] });
+    case "tx-rolled-back": return t("trace.txRolledBack", { producer: p["producer"], count: p["count"] });
     case "rpc-reply": return t("trace.rpcReply", { consumer: p["consumer"], to: p["to"] });
     case "rpc-received": return t("trace.rpcReceived", { producer: p["producer"], correlation: p["correlation"] });
     case "subscribed": return t("trace.subscribed", { consumer: p["consumer"], queue: p["queue"], exchange: p["exchange"], filters: p["filters"] });

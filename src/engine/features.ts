@@ -40,6 +40,12 @@ export const FEATURES = {
   "broker.maxMessageSize": { since: "3.8" },
   "broker.maxMessageSize16MiB": { since: "4.0" },
   "broker.interceptors": { since: "4.2" },
+  // queue lifecycle and channel modes
+  "queue.exclusive": { since: "3.5" },
+  "queue.autoDelete": { since: "3.5" },
+  "queue.expires": { since: "3.5" },
+  "consumer.exclusive": { since: "3.5" },
+  "amqp.transactions": { since: "3.5" },
   // policies
   "policy.operator": { since: "3.7" },
   "policy.applyToQueueType": { since: "3.12" },

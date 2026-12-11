@@ -171,6 +171,22 @@ hints next to the options.
 - Without a simulated cluster a quorum queue behaves like a single healthy Raft group; with one,
   see "Cluster (M5)" below.
 
+**Queue lifecycle, exclusive consumers, global QoS, transactions**
+- `x-expires` (positive integer ms) deletes a classic or quorum queue that had no consumer, no
+  basic.get and no redeclaration for that long; its messages go with it (not dead-lettered).
+- Auto-delete queues are deleted when their last consumer is cancelled; a queue that never had a
+  consumer stays. Quorum queues and streams refuse exclusive and auto-delete.
+- Exclusive queues belong to the declaring connection (others get RESOURCE_LOCKED 405 on declare,
+  consume and basic.get; publishing works from anywhere) and are deleted when it closes. The
+  simulator models one connection per client; an exclusive queue belongs to its first consumer,
+  and a consumer that starts declares a deleted queue again (server-named queues get a new name).
+- Exclusive consumers (basic.consume exclusive): ACCESS_REFUSED 403 for any other consumer.
+- Global QoS: every simulated consumer has its own channel, so it behaves like the per-consumer
+  prefetch; quorum queues and streams refuse it with a channel error (code 540 in the simulator,
+  verify). Deprecated since 3.13.
+- Transactions (tx.select/commit/rollback): messages are routed at commit and dropped on
+  rollback; a transactional channel cannot use publisher confirms. AMQP 0-9-1 only.
+
 **Policies**
 - Per object the matching policy with the highest priority applies, plus at most one operator
   policy (≥3.7). For message-ttl, expires, max-length, max-length-bytes and delivery-limit the
