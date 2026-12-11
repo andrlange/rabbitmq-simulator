@@ -171,6 +171,14 @@ hints next to the options.
 - Without a simulated cluster a quorum queue behaves like a single healthy Raft group; with one,
   see "Cluster (M5)" below.
 
+**Policies**
+- Per object the matching policy with the highest priority applies, plus at most one operator
+  policy (≥3.7). For message-ttl, expires, max-length, max-length-bytes and delivery-limit the
+  lowest value of argument, policy and operator policy wins; for other keys the declaration
+  argument wins. Operator policies accept only those limit keys. `apply-to` values for queue
+  types (classic_queues, quorum_queues, streams) exist from 3.12; earlier they match nothing.
+- `ha-*` policies turn on classic mirroring (≤3.13); federation policies become links.
+
 **Direct reply-to and RPC**
 - A client with reply_to `amq.rabbitmq.reply-to` consumes from the pseudo-queue with automatic
   acknowledgements (manual acks fail with PRECONDITION_FAILED); the broker rewrites reply_to to

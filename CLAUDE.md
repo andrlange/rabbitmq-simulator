@@ -172,7 +172,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [ ] Consumer priority (`x-priority`), exclusive consumers, global QoS (deprecated ≥3.13), consumer timeout
 - [ ] Exclusive / auto-delete queues and `x-expires` (needs connections), transactions
 - [x] **Direct reply-to** (`amq.rabbitmq.reply-to`), RPC pattern (client reply_to/correlation id, RPC server consumers)
-- [ ] Policies and operator policies (priority, pattern, apply-to); "effective arguments" in the inspector
+- [x] Policies and operator policies (priority, pattern, apply-to); "effective arguments" in the inspector
 - [x] Simulation runner: producers/consumers with profiles on the scheduler, Web Worker bridge (main-thread fallback)
 - [x] Topology editor (React Flow) with equivalent list view; inspector; event trace; message inspector; live metrics
 - [x] Scenario JSON and `definitions.json` import/export, share links, autosave and named saves

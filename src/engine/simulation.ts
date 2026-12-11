@@ -15,13 +15,15 @@ import {
   type ConsumerSpec,
   DEFAULT_EXCHANGE_ID,
   type LinkSpec,
+  type Mirroring,
   type ProducerSpec,
+  type QueueSpec,
   type Scenario,
-  exchangeArguments,
+  effectiveExchangeArguments,
+  effectiveQueueArguments,
   isMqtt,
-  queueArguments,
-  streamArguments,
 } from "./scenario";
+import { matchingPolicy } from "./policies";
 import type { FeatureId } from "./features";
 import { Cluster, type ClusterChange, type MemberRole, type NodeState, type ReplicaKind } from "./cluster";
 import type { ClusterAction } from "./scenario";
@@ -626,7 +628,7 @@ export class Simulation {
       if (seenEx.has(x.name)) { this.issue(x.id, "error", "name.duplicate", { name: x.name }); continue; }
       seenEx.add(x.name);
       try {
-        this.broker.declareExchange({ name: x.name, type: x.type, durable: x.durable, internal: x.internal, arguments: exchangeArguments(s, x) });
+        this.broker.declareExchange({ name: x.name, type: x.type, durable: x.durable, internal: x.internal, arguments: effectiveExchangeArguments(s, x).args });
         exchangeName.set(x.id, x.name);
         this.exchangeIdByName.set(x.name, x.id);
       } catch (e) {
@@ -641,7 +643,7 @@ export class Simulation {
       if (q.type === "super-stream") {
         if (q.name === "") { this.issue(q.id, "error", "name.empty"); continue; }
         try {
-          const r = this.broker.declareSuperStream(q.name, q.partitions, streamArguments(q));
+          const r = this.broker.declareSuperStream(q.name, q.partitions, effectiveQueueArguments(s, q).args);
           this.warnings(q.id, r.warnings);
           this.queueNames.set(q.id, q.name);
           this.superPartitions.set(q.id, r.partitions);
@@ -656,7 +658,7 @@ export class Simulation {
         this.issue(q.id, "warning", "dlx.missing");
       }
       try {
-        const r = this.broker.declareQueue({ name: q.name, durable: q.durable, arguments: queueArguments(s, q) });
+        const r = this.broker.declareQueue({ name: q.name, durable: q.durable, arguments: effectiveQueueArguments(s, q).args });
         this.warnings(q.id, r.warnings);
         this.queueNames.set(q.id, r.name);
         this.queueIdByName.set(r.name, q.id);
@@ -963,14 +965,24 @@ export class Simulation {
       const names = this.superPartitions.get(q.id) ?? (this.queueNames.has(q.id) ? [this.queueNames.get(q.id) ?? ""] : []);
       const kind: ReplicaKind = q.type === "quorum" ? "quorum"
         : q.type === "stream" || q.type === "super-stream" ? "stream"
-        : q.mirroring !== null && isAvailable("queue.classic.mirroring", v) ? "mirrored" : "classic";
+        : this.mirroringOf(q) !== null && isAvailable("queue.classic.mirroring", v) ? "mirrored" : "classic";
       for (const name of names) {
         cluster.place({
           queue: name, kind, node: q.node, locator: isAvailable("queue.leaderLocator", v) || q.leaderLocator === "client-local" ? q.leaderLocator : "client-local",
-          replicas: q.replicas, azPlacement: q.azPlacement && isAvailable("qq.azPlacement", v), mirroring: kind === "mirrored" ? q.mirroring : null,
+          replicas: q.replicas, azPlacement: q.azPlacement && isAvailable("qq.azPlacement", v), mirroring: kind === "mirrored" ? this.mirroringOf(q) : null,
         });
       }
     }
+  }
+
+  /** Mirroring set on the queue, or by an ha-* policy that matches it (≤3.13). */
+  private mirroringOf(q: QueueSpec): Mirroring | null {
+    if (q.mirroring !== null) return q.mirroring;
+    const p = matchingPolicy(this.scenario.policies, q.name, { kind: "queue", type: q.type }, this.scenario.rabbitmqVersion, false);
+    const mode = p?.definition["ha-mode"];
+    if (!p || (mode !== "all" && mode !== "exactly")) return null;
+    const count = p.definition["ha-params"];
+    return { mode, count: typeof count === "number" ? count : 2, sync: p.definition["ha-sync-mode"] === "automatic" ? "automatic" : "manual" };
   }
 
   /** Node a client connects to first: its configured node, else the first one. */

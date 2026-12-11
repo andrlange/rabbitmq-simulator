@@ -37,6 +37,7 @@ import { CheckField, KeyValueField, LinesField, NumberField, type Option, Select
 import { useFormat } from "./format";
 import { gateReason } from "./gate";
 import { buildEdges } from "./graph";
+import { EffectiveArgumentsSection, PoliciesSection } from "./Policies";
 import { useProblems } from "./problems";
 
 /** Why an exchange type cannot be declared in this version (plugin types), or null. */
@@ -196,6 +197,7 @@ function ExchangeInspector({ x, s }: { x: ExchangeSpec; s: Scenario }) {
         <AddBinding x={x} s={s} />
         <p className="field-hint">{t("insp.bindingHowTo")}</p>
       </Section>
+      <EffectiveArgumentsSection s={s} target={{ exchange: x }} />
       <LinksSection id={x.id} s={s} />
     </>
   );
@@ -516,6 +518,7 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
           <ul className="mono kv">{extra.map(([k, a]) => <li key={k}>{k}={formatHeaderValue(a)}</li>)}</ul>
         </Section>
       )}
+      <EffectiveArgumentsSection s={s} target={{ queue: q }} />
       <QueuePlacement q={q} s={s} />
       <LinksSection id={q.id} s={s} />
     </>
@@ -974,6 +977,7 @@ function ScenarioInspector({ s }: { s: Scenario }) {
       </Section>
       <p className="muted">{t("insp.nothingSelected")}</p>
       <BrokerSettings s={s} />
+      <PoliciesSection s={s} />
     </>
   );
 }

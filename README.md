@@ -36,6 +36,8 @@ Early development. What works today:
   scenarios (consistent hash, delayed exchange, MQTT sensors, AMQP 1.0 outcomes, memory alarm,
   event exchange, shovel, federation) and 5 cluster scenarios (quorum failover, network
   partition, classic queue on a failed node, classic mirrored queue, stream replicas).
+- **Policies and operator policies** by name pattern, priority and apply-to; the inspector
+  shows the effective arguments of a queue or exchange and where each value comes from.
 - **Info buttons**: every component and option has an (i) button with a short explanation.
 - **Learning path**: ten chapters from "What is RabbitMQ?" to clusters (exchanges, delivery,
   reliability, quorum queues, streams, super streams, clusters, glossary) in all six languages,

@@ -40,6 +40,9 @@ export const FEATURES = {
   "broker.maxMessageSize": { since: "3.8" },
   "broker.maxMessageSize16MiB": { since: "4.0" },
   "broker.interceptors": { since: "4.2" },
+  // policies
+  "policy.operator": { since: "3.7" },
+  "policy.applyToQueueType": { since: "3.12" },
   // RPC
   "amqp.directReplyTo": { since: "3.5" },
   // consumers

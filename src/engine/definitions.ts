@@ -20,6 +20,7 @@ import {
   queueArguments,
   streamArguments,
 } from "./scenario";
+import { POLICY_APPLY_TO } from "./policies";
 import type { Version } from "./version";
 
 const VHOST = "/";
@@ -108,6 +109,13 @@ function mirrorPolicies(s: Scenario): Obj[] {
   });
 }
 
+/** Policies and operator policies of the scenario, in the management format. */
+function userPolicies(s: Scenario, operator: boolean): Obj[] {
+  return s.policies.filter((p) => p.operator === operator).map((p) => ({
+    vhost: VHOST, name: p.name, pattern: p.pattern, "apply-to": p.applyTo, priority: p.priority, definition: p.definition,
+  }));
+}
+
 export function toDefinitions(s: Scenario): Record<string, unknown> {
   const exName = new Map(s.topology.exchanges.map((x) => [x.id, x.name]));
   const qName = new Map(s.topology.queues.filter((q) => q.type !== "super-stream").map((q) => [q.id, q.name]));
@@ -123,7 +131,8 @@ export function toDefinitions(s: Scenario): Record<string, unknown> {
     topic_permissions: [],
     parameters: links.parameters,
     global_parameters: [],
-    policies: [...links.policies, ...mirrorPolicies(s)],
+    policies: [...links.policies, ...mirrorPolicies(s), ...userPolicies(s, false)],
+    operator_policies: userPolicies(s, true),
     queues: [
       ...s.topology.queues.filter((q) => q.name !== "" && q.type !== "super-stream").map((q) => ({
         name: q.name, vhost: VHOST, durable: q.durable, auto_delete: false, arguments: queueArguments(s, q),
@@ -338,7 +347,8 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
   }
 
   importLinks(input, vhost, s, exId, qId);
-  importMirroring(input, vhost, s);
+  const converted = importMirroring(input, vhost, s);
+  importPolicies(input, vhost, s, converted);
   s.layout = autoLayout(s);
   return { scenario: s, vhost, skipped };
 }
@@ -352,7 +362,8 @@ function placementFields(q: QueueSpec, a: Arguments): void {
 }
 
 /** ha-* policies with an exact-name pattern become the queue's mirroring settings. */
-function importMirroring(input: Obj, vhost: string, s: Scenario): void {
+function importMirroring(input: Obj, vhost: string, s: Scenario): Set<string> {
+  const converted = new Set<string>();
   for (const pol of objs(input["policies"]).filter((p) => str(p, "vhost") === vhost)) {
     const def = isObj(pol["definition"]) ? pol["definition"] : {};
     const mode = def["ha-mode"];
@@ -362,6 +373,27 @@ function importMirroring(input: Obj, vhost: string, s: Scenario): void {
     const q = s.topology.queues.find((x) => x.name === name && x.type === "classic");
     if (!q) continue;
     q.mirroring = { mode, count: posInt(def["ha-params"], 2), sync: def["ha-sync-mode"] === "automatic" ? "automatic" : "manual" };
+    converted.add(str(pol, "name"));
+  }
+  return converted;
+}
+
+/**
+ * Remaining policies and the operator policies become scenario policies. Federation
+ * policies are links, exact-name ha-* policies are queue mirroring settings.
+ */
+function importPolicies(input: Obj, vhost: string, s: Scenario, converted: ReadonlySet<string>): void {
+  let n = 0;
+  for (const [key, operator] of [["policies", false], ["operator_policies", true]] as const) {
+    for (const pol of objs(input[key]).filter((p) => str(p, "vhost") === vhost)) {
+      const def = isObj(pol["definition"]) ? args({ arguments: pol["definition"] }) : {};
+      if (!operator && (def["federation-upstream"] !== undefined || def["federation-upstream-set"] !== undefined || converted.has(str(pol, "name")))) continue;
+      const applyTo = POLICY_APPLY_TO.find((a) => a === pol["apply-to"]) ?? "all";
+      s.policies.push({
+        id: `pol${++n}`, name: str(pol, "name"), pattern: str(pol, "pattern"), applyTo,
+        priority: typeof pol["priority"] === "number" ? Math.trunc(pol["priority"]) : 0, definition: def, operator,
+      });
+    }
   }
 }
 

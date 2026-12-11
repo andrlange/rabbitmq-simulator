@@ -8,6 +8,7 @@
 import { type Arguments, CORE_EXCHANGE_TYPES, type CoreExchangeType, EXCHANGE_TYPES, type ExchangeType, type HeaderValue, type Headers } from "./model";
 import type { DeadLetterStrategy, DelayedRetryType, OverflowMode } from "./queues/queue";
 import { LATEST_VERSION, type Version, isVersion } from "./version";
+import { type EffectiveArguments, POLICY_APPLY_TO, type PolicySpec, effectiveArguments } from "./policies";
 
 export const FORMAT_VERSION = 1;
 
@@ -267,6 +268,8 @@ export interface Scenario {
   broker: BrokerSpec;
   links: LinkSpec[];
   cluster: ClusterSpec;
+  /** Policies and operator policies of the vhost. */
+  policies: PolicySpec[];
 }
 
 /**
@@ -361,6 +364,7 @@ export function emptyScenario(version: Version = LATEST_VERSION): Scenario {
     broker: defaultBroker(),
     links: [],
     cluster: defaultCluster(),
+    policies: [],
   };
 }
 
@@ -438,6 +442,16 @@ export function queueArguments(s: Scenario, q: QueueSpec): Arguments {
   }
   placementArguments(q, args);
   return args;
+}
+
+/** Declared arguments merged with the vhost's policies (what the broker uses). */
+export function effectiveQueueArguments(s: Scenario, q: QueueSpec): EffectiveArguments {
+  const declared = q.type === "stream" || q.type === "super-stream" ? streamArguments(q) : queueArguments(s, q);
+  return effectiveArguments(s.policies, q.name, { kind: "queue", type: q.type }, declared, s.rabbitmqVersion);
+}
+
+export function effectiveExchangeArguments(s: Scenario, x: ExchangeSpec): EffectiveArguments {
+  return effectiveArguments(s.policies, x.name, { kind: "exchange" }, exchangeArguments(s, x), s.rabbitmqVersion);
 }
 
 /** Arguments of a stream, or of each partition stream of a super stream. */
@@ -670,8 +684,22 @@ export function parseScenario(input: unknown): ParseResult {
       broker: brokerOf(input["broker"]),
       links: linksOf(input["links"], new Set(exchanges.map((x) => x.id)), new Set(queues.map((q) => q.id))),
       cluster: clusterOf(input["cluster"]),
+      policies: policiesOf(input["policies"]),
     },
   };
+}
+
+function policiesOf(v: unknown): PolicySpec[] {
+  const out: PolicySpec[] = [];
+  for (const o of list(v)) {
+    if (typeof o["id"] !== "string" || out.some((p) => p.id === o["id"])) continue;
+    out.push({
+      id: o["id"], name: str(o, "name", o["id"]), pattern: str(o, "pattern", ".*"),
+      applyTo: oneOf(o["applyTo"], POLICY_APPLY_TO, "queues"), priority: Math.trunc(num(o, "priority", 0, -1000, 1000)),
+      definition: headersOf(o["definition"]), operator: bool(o, "operator", false),
+    });
+  }
+  return out;
 }
 
 function mirroringOf(v: unknown): Mirroring | null {
