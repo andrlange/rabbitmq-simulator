@@ -8,7 +8,7 @@ import type { Scenario } from "../engine/scenario";
 import type { Version } from "../engine/version";
 
 export type Localized = { en: string } & Partial<Record<"de" | "es" | "it" | "fr" | "nl", string>>;
-export type CatalogArea = "queues" | "streams" | "cluster";
+export type CatalogArea = "queues" | "streams" | "integration" | "cluster";
 
 export interface CatalogEntry {
   id: string;
@@ -446,6 +446,143 @@ export const CATALOG: CatalogEntry[] = [
       b.producerTo("amer-shop", st, { pattern: "burst", burstSize: 5, burstIntervalMs: 4000, filterValues: ["amer"] });
       b.consumer("amer-analytics", st, { prefetch: 50, processingMs: 20, offset: "first", filters: ["amer"] });
       b.consumer("all-orders", st, { prefetch: 50, processingMs: 20, offset: "first" });
+      return b.done();
+    },
+  },
+
+  // ------------------------------------------------------- protocols and plugins
+  {
+    id: "consistent-hash", area: "integration", requires: ["plugin.consistentHash"],
+    title: { en: "Consistent hash exchange", de: "Consistent Hash Exchange" },
+    summary: { en: "Orders of eight customers spread over three queues with weights 10, 10 and 20.", de: "Bestellungen von acht Kunden verteilt auf drei Queues mit den Gewichten 10, 10 und 20." },
+    watch: { en: "Each customer always lands in the same queue, so its orders stay in order. The queue with weight 20 gets about half.", de: "Jeder Kunde landet immer in derselben Queue, seine Bestellungen bleiben also in Reihenfolge. Die Queue mit Gewicht 20 bekommt etwa die Hälfte." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Consistent hash exchange");
+      const x = b.exchange("orders", "x-consistent-hash");
+      for (const [name, weight] of [["orders.a", "10"], ["orders.b", "10"], ["orders.c", "20"]] as const) {
+        const q = b.queue(name);
+        b.bind(x, q, weight);
+        b.consumer(`${name.slice(-1)}-worker`, q, { processingMs: 150 });
+      }
+      b.producer("shop", x, { rate: 6, routingKeys: Array.from({ length: 8 }, (_, i) => `customer-${i + 1}`) });
+      return b.done();
+    },
+  },
+  {
+    id: "delayed-exchange", area: "integration", requires: ["plugin.delayedMessage"],
+    title: { en: "Delayed message exchange", de: "Delayed Message Exchange" },
+    summary: { en: "Reminders wait 5 s in the exchange (x-delay) before they are routed like a direct exchange.", de: "Erinnerungen warten 5 s im Exchange (x-delay), bevor sie wie bei einem Direct Exchange geroutet werden." },
+    watch: { en: "The exchange shows held messages; the queue stays empty for 5 s. From 4.3 the plugin is archived: compare with the quorum queue delayed messages demo.", de: "Der Exchange zeigt gehaltene Nachrichten; die Queue bleibt 5 s leer. Ab 4.3 ist das Plugin archiviert: Vergleiche mit den Delayed Messages der Quorum Queue." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Delayed message exchange");
+      const x = b.exchange("reminders", "x-delayed-message", { delayedType: "direct" });
+      const q = b.queue("reminders.email");
+      b.bind(x, q, "email");
+      b.producer("scheduler", x, { rate: 1, routingKeys: ["email"], delayMs: 5000 });
+      b.consumer("mailer", q, { processingMs: 200 });
+      return b.done();
+    },
+  },
+  {
+    id: "mqtt-iot", area: "integration", requires: [],
+    title: { en: "MQTT sensors", de: "MQTT-Sensoren" },
+    summary: { en: "Two MQTT sensors publish to amq.topic; a dashboard subscribes to home/+/temp with QoS 1, an alarm to home/garage/# with QoS 0.", de: "Zwei MQTT-Sensoren publizieren an amq.topic; ein Dashboard abonniert home/+/temp mit QoS 1, ein Alarm home/garage/# mit QoS 0." },
+    watch: { en: "The trace shows the subscription queues the plugin creates and how / becomes . in routing keys. QoS 0 messages are not acknowledged.", de: "Der Trace zeigt die Subscription-Queues, die das Plugin anlegt, und wie aus / im Routing Key ein . wird. QoS-0-Nachrichten werden nicht bestätigt." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "MQTT sensors");
+      const x = b.exchange("amq.topic", "topic");
+      b.producer("kitchen-sensor", x, { protocol: "mqtt311", rate: 1, routingKeys: ["home/kitchen/temp"] });
+      b.producer("garage-sensor", x, { protocol: "mqtt311", rate: 1, routingKeys: ["home/garage/temp", "home/garage/door"], mqttQos: 0 });
+      b.consumer("dashboard", null, { protocol: "mqtt311", subscribeTo: x, topicFilters: ["home/+/temp"], mqttQos: 1, processingMs: 100 });
+      b.consumer("garage-alarm", null, { protocol: "mqtt311", subscribeTo: x, topicFilters: ["home/garage/#"], mqttQos: 0, processingMs: 50 });
+      return b.done();
+    },
+  },
+  {
+    id: "amqp10-outcomes", area: "integration", requires: ["protocol.amqp10.core", "queue.quorum"],
+    title: { en: "AMQP 1.0 outcomes", de: "AMQP-1.0-Outcomes" },
+    summary: { en: "Two AMQP 1.0 workers on a quorum queue with delivery limit 3; one releases failed messages, the other settles them as modified.", de: "Zwei AMQP-1.0-Worker an einer Quorum Queue mit Delivery Limit 3; einer gibt fehlgeschlagene Nachrichten mit released zurück, der andere mit modified." },
+    watch: { en: "released does not count towards the delivery limit, modified does: only the modified messages end up in the dead-letter queue.", de: "released zählt nicht zum Delivery Limit, modified schon: Nur die modified-Nachrichten landen in der Dead-Letter-Queue." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "AMQP 1.0 outcomes");
+      const dlx = b.exchange("jobs.dlx", "fanout");
+      const dlq = b.queue("jobs.failed");
+      b.bind(dlx, dlq);
+      const q = b.queue("jobs", { type: "quorum", deliveryLimit: 3, deadLetterExchange: dlx });
+      b.producerTo("app", q, { protocol: "amqp10", rate: 2 });
+      b.consumer("releasing-worker", q, { protocol: "amqp10", failureRate: 0.4, onFailure: "released", processingMs: 300 });
+      b.consumer("modifying-worker", q, { protocol: "amqp10", failureRate: 0.4, onFailure: "modified", processingMs: 300 });
+      return b.done();
+    },
+  },
+  {
+    id: "memory-alarm", area: "integration", requires: [],
+    title: { en: "Memory alarm and flow control", de: "Memory Alarm und Flow Control" },
+    summary: { en: "A fast producer, a slow consumer and a memory budget of 20 kB.", de: "Ein schneller Producer, ein langsamer Consumer und ein Memory-Budget von 20 kB." },
+    watch: { en: "When the queue holds 20 kB the alarm fires and the producer is blocked (connection.blocked). The consumer drains the queue, the alarm clears and publishing resumes.", de: "Hält die Queue 20 kB, löst der Alarm aus und der Producer wird blockiert (connection.blocked). Der Consumer leert die Queue, der Alarm endet und das Publishing geht weiter." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Memory alarm");
+      const q = b.queue("uploads");
+      b.producerTo("uploader", q, { rate: 8, bodySize: 1000 });
+      b.consumer("processor", q, { prefetch: 1, processingMs: 250 });
+      const s = b.done();
+      s.broker.memoryLimit = 20_000;
+      return s;
+    },
+  },
+  {
+    id: "event-exchange", area: "integration", requires: ["plugin.eventExchange"],
+    title: { en: "Event exchange", de: "Event Exchange" },
+    summary: { en: "The event exchange plugin reports consumers and queues; an audit queue listens on amq.rabbitmq.event.", de: "Das Event-Exchange-Plugin meldet Consumer und Queues; eine Audit-Queue hört auf amq.rabbitmq.event." },
+    watch: { en: "Start and stop the worker: consumer.created and consumer.deleted arrive in the audit queue.", de: "Starte und stoppe den Worker: consumer.created und consumer.deleted kommen in der Audit-Queue an." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Event exchange");
+      const ev = b.exchange("amq.rabbitmq.event", "topic");
+      const audit = b.queue("audit");
+      b.bind(ev, audit, "consumer.#");
+      b.bind(ev, audit, "queue.#");
+      const q = b.queue("work");
+      b.producerTo("app", q, { rate: 1 });
+      b.consumer("worker", q, { processingMs: 300 });
+      const s = b.done();
+      s.broker.eventExchange = true;
+      return s;
+    },
+  },
+  {
+    id: "shovel", area: "integration", requires: ["plugin.shovel"],
+    title: { en: "Shovel: move a backlog", de: "Shovel: Rückstand verschieben" },
+    summary: { en: "A legacy queue without consumers; a shovel moves its messages to the new exchange and stops after 20.", de: "Eine Legacy-Queue ohne Consumer; eine Shovel verschiebt ihre Nachrichten zum neuen Exchange und stoppt nach 20." },
+    watch: { en: "Moved messages carry the x-shovelled header. After 20 the shovel finishes and the legacy queue grows again.", de: "Verschobene Nachrichten tragen den Header x-shovelled. Nach 20 ist die Shovel fertig und die Legacy-Queue wächst wieder." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Shovel");
+      const old = b.queue("orders.legacy");
+      const x = b.exchange("orders.v2", "fanout");
+      const q = b.queue("orders.v2.billing");
+      b.bind(x, q);
+      b.producerTo("old-shop", old, { rate: 3 });
+      b.consumer("billing", q, { processingMs: 200 });
+      b.link("shovel", old, x, { name: "migrate-orders", deleteAfter: 20, latencyMs: 50 });
+      return b.done();
+    },
+  },
+  {
+    id: "federation", area: "integration", requires: ["plugin.federation"],
+    title: { en: "Exchange federation", de: "Exchange-Federation" },
+    summary: { en: "Orders published in the EU are federated to the US exchange; only the keys bound there cross over.", de: "In der EU publizierte Bestellungen werden an den US-Exchange föderiert; nur die dort gebundenen Keys gehen hinüber." },
+    watch: { en: "order.created reaches the US billing queue with an x-received-from header; order.audit stays in the EU because nobody in the US binds it.", de: "order.created erreicht die US-Billing-Queue mit dem Header x-received-from; order.audit bleibt in der EU, weil in den USA niemand es bindet." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Exchange federation");
+      const eu = b.exchange("orders.eu", "topic");
+      const us = b.exchange("orders.us", "topic");
+      const euAudit = b.queue("eu.audit");
+      b.bind(eu, euAudit, "order.#");
+      b.consumer("eu-auditor", euAudit, { processingMs: 100 });
+      const usBilling = b.queue("us.billing");
+      b.bind(us, usBilling, "order.created");
+      b.producer("eu-shop", eu, { rate: 2, routingKeys: ["order.created", "order.audit"] });
+      b.consumer("us-billing", usBilling, { processingMs: 200 });
+      b.link("federation-exchange", eu, us, { name: "eu-upstream", latencyMs: 80 });
       return b.done();
     },
   },

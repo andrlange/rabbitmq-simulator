@@ -3,21 +3,26 @@
  * the discrete-event scheduler. Pure and deterministic; the UI drives the
  * virtual clock from a Web Worker.
  */
-import { type BrokerEvent, Broker, type DeclareWarning, type Delivery, type StreamConsumeOptions } from "./broker";
+import { type AlarmResource, type BrokerEvent, Broker, type DeclareWarning, type Delivery, EVENT_EXCHANGE, type StreamConsumeOptions } from "./broker";
+import { isAvailable } from "./features";
 import { AmqpError, type BindingDef, type HeaderValue, type MessageProperties } from "./model";
 import type { OffsetSpec, StreamQueue } from "./queues/stream";
 import type { QueuedMessage } from "./queues/queue";
 import { Rng } from "./rng";
 import { partitionFor } from "./routing/murmur3";
 import {
+  type ClientProtocol,
   type ConsumerSpec,
   DEFAULT_EXCHANGE_ID,
+  type LinkSpec,
   type ProducerSpec,
   type Scenario,
   exchangeArguments,
+  isMqtt,
   queueArguments,
   streamArguments,
 } from "./scenario";
+import type { FeatureId } from "./features";
 import { type ScheduledEvent, Scheduler } from "./scheduler";
 
 // ------------------------------------------------------------------ edge ids
@@ -31,6 +36,7 @@ export const edgeIds = {
   consumer: (consumerId: string): string => `c:${consumerId}`,
   deadLetter: (queueId: string): string => `d:${queueId}`,
   alternate: (exchangeId: string): string => `a:${exchangeId}`,
+  link: (linkId: string): string => `l:${linkId}`,
 };
 
 // --------------------------------------------------------------------- types
@@ -48,7 +54,9 @@ export type TraceType =
   | "delivered" | "acked" | "nacked" | "requeued" | "dead-lettered" | "discarded" | "purged"
   | "publish-error" | "consumer-started" | "consumer-cancelled" | "client-dropped"
   | "dead-letter-pending" | "consumer-timeout" | "active-consumer"
-  | "appended" | "retention" | "chunk-skipped" | "client-filtered";
+  | "appended" | "retention" | "chunk-skipped" | "client-filtered"
+  | "delayed" | "alarm" | "broker-event" | "connection-refused" | "publisher-blocked" | "publisher-unblocked"
+  | "unroutable-released" | "subscribed" | "link-transferred" | "link-dropped" | "link-done" | "link-error";
 
 export interface TraceEvent {
   seq: number;
@@ -139,6 +147,17 @@ export interface ProducerView {
   returned: number;
   nacked: number;
   stopped: boolean;
+  /** Waiting because a resource alarm blocks publishing connections. */
+  blocked: boolean;
+}
+
+/** Broker-wide view: resource usage against the scenario's budgets, alarms, held messages. */
+export interface BrokerView {
+  memory: number;
+  disk: number;
+  alarms: AlarmResource[];
+  /** Messages held by delayed-message exchanges, by exchange id. */
+  delayed: Record<string, number>;
 }
 
 export interface ConsumerView {
@@ -153,6 +172,9 @@ export interface ConsumerView {
   /** Deliveries waiting in the client (relevant with auto-ack). */
   buffered: number;
   busy: boolean;
+  /** MQTT: the subscription queue the plugin declared, and its ready messages. */
+  subscription: string | null;
+  subscriptionReady: number;
 }
 
 export interface SimState {
@@ -165,6 +187,8 @@ export interface SimState {
   issues: SimIssue[];
   /** True if anything is scheduled (producers active, consumers busy, TTLs pending). */
   hasPendingWork: boolean;
+  broker: BrokerView;
+  links: Record<string, LinkView>;
 }
 
 export interface SimDrain {
@@ -188,6 +212,8 @@ interface ProducerRt {
   sent: number;
   keyIndex: number;
   view: ProducerView;
+  /** The target is a delayed-message exchange: the delay goes into x-delay. */
+  delayedExchange: boolean;
 }
 
 interface ConsumerRt {
@@ -198,9 +224,56 @@ interface ConsumerRt {
   buffer: Delivery[];
   current: Delivery | null;
   timer: ScheduledEvent | null;
-  view: Omit<ConsumerView, "unacked" | "buffered" | "busy" | "active">;
+  view: Omit<ConsumerView, "unacked" | "buffered" | "busy" | "active" | "subscription" | "subscriptionReady">;
   /** Streams: the consumer reads with a client-side filter. */
   stream: boolean;
+  /** MQTT subscription queue, or null. */
+  subscription: string | null;
+}
+
+interface LinkRt {
+  spec: LinkSpec;
+  /** Queue the link consumes from (for exchange federation: its internal queue). */
+  queue: string | null;
+  /** Where it republishes: exchange name ("" = default exchange) and fixed routing key or null. */
+  exchange: string;
+  routingKey: string | null;
+  tag: string | null;
+  transferred: number;
+  inFlight: number;
+  done: boolean;
+}
+
+export interface LinkView {
+  transferred: number;
+  inFlight: number;
+  running: boolean;
+  done: boolean;
+}
+
+/** Feature that a client protocol needs, or null for protocols every version has. */
+function protocolFeature(p: ClientProtocol): FeatureId | null {
+  if (p === "amqp10") return "protocol.amqp10.core";
+  if (p === "mqtt5") return "protocol.mqtt5";
+  if (p === "stream") return "queue.stream";
+  return null;
+}
+
+/**
+ * MQTT topics use / between levels, AMQP routing keys use dots: the MQTT plugin swaps the two
+ * characters, and the filter wildcard + becomes *. # stays #.
+ * https://www.rabbitmq.com/docs/mqtt#topic-level-separator-and-wildcards
+ */
+export function mqttToRoutingKey(topic: string, filter = false): string {
+  return topic.split("/").map((level) => {
+    if (filter && level === "+") return "*";
+    return level.replaceAll(".", "/");
+  }).join(".");
+}
+
+/** Name of the queue the MQTT plugin declares for a subscription. */
+export function mqttSubscriptionQueue(clientId: string, qos: 0 | 1): string {
+  return `mqtt-subscription-${clientId}qos${qos}`;
 }
 
 type QueueCounters = Omit<
@@ -237,6 +310,10 @@ export class Simulation {
   private readonly queueCounters = new Map<string, QueueCounters>();
   private readonly producers = new Map<string, ProducerRt>();
   private readonly consumers = new Map<string, ConsumerRt>();
+  private readonly links = new Map<string, LinkRt>();
+  private readonly linkByTag = new Map<string, LinkRt>();
+  /** Set while a link republishes, so the trace names the link as publisher. */
+  private linkPublishing: LinkRt | null = null;
   private readonly consumerByTag = new Map<string, ConsumerRt>();
 
   private trace: TraceEvent[] = [];
@@ -251,7 +328,12 @@ export class Simulation {
   constructor(scenario: Scenario) {
     this.scenario = scenario;
     this.rng = new Rng(scenario.seed);
-    this.broker = new Broker({ version: scenario.rabbitmqVersion, clock: () => this.scheduler.now, rng: this.rng });
+    const b = scenario.broker;
+    this.broker = new Broker({
+      version: scenario.rabbitmqVersion, clock: () => this.scheduler.now, rng: this.rng,
+      limits: { maxMessageSize: b.maxMessageSize, maxQueues: b.maxQueues, memoryLimit: b.memoryLimit, diskLimit: b.diskLimit },
+      eventExchange: b.eventExchange, interceptors: b.interceptors,
+    });
     this.broker.subscribe((e) => this.onBrokerEvent(e));
     this.build();
   }
@@ -269,6 +351,202 @@ export class Simulation {
   private warnings(target: string, ws: DeclareWarning[]): void {
     for (const w of ws) {
       this.issue(target, w.code === "not-simulated-yet" ? "error" : "warning", `declare.${w.code}`, { argument: w.argument, queueType: w.queueType ?? "" });
+    }
+  }
+
+  /** Every producer and consumer opens one connection; the vhost limit refuses the rest. */
+  private connections = 0;
+
+  private connect(id: string): boolean {
+    const limit = isAvailable("broker.vhostLimits", this.scenario.rabbitmqVersion) ? this.scenario.broker.maxConnections : null;
+    if (limit !== null && this.connections >= limit) {
+      // https://www.rabbitmq.com/docs/vhosts#limits
+      this.issue(id, "error", "connection.limit", { limit });
+      this.record("connection-refused", null, { client: this.scenario.clients.producers.find((p) => p.id === id)?.name ?? this.scenario.clients.consumers.find((c) => c.id === id)?.name ?? id, limit });
+      return false;
+    }
+    this.connections++;
+    return true;
+  }
+
+  /** The client's protocol must exist in the selected version. */
+  private protocolOk(id: string, protocol: ClientProtocol): boolean {
+    const f = protocolFeature(protocol);
+    if (f === null || isAvailable(f, this.scenario.rabbitmqVersion)) return true;
+    this.issue(id, "error", "protocol.unavailable", { protocol });
+    return false;
+  }
+
+  /**
+   * MQTT subscription: the plugin declares one queue per client and QoS and binds it to the
+   * topic exchange with the translated filters. QoS 1 queues are durable (classic, or quorum
+   * with mqtt.durable_queue_type); QoS 0 queues go away with the client.
+   * https://www.rabbitmq.com/docs/mqtt#durability
+   */
+  private subscribe(spec: ConsumerSpec, exchangeNames: ReadonlyMap<string, string>): string | null {
+    const x = this.scenario.topology.exchanges.find((e) => e.id === spec.subscribeTo);
+    const source = spec.subscribeTo === null ? undefined : exchangeNames.get(spec.subscribeTo);
+    if (!x || source === undefined || x.type !== "topic") {
+      this.issue(spec.id, "error", "protocol.mqttNeedsTopic");
+      return null;
+    }
+    const name = mqttSubscriptionQueue(spec.name, spec.mqttQos);
+    const quorum = spec.mqttQos === 1 && this.scenario.broker.mqttDurableQueueType === "quorum" && isAvailable("protocol.mqttQuorum", this.scenario.rabbitmqVersion);
+    try {
+      this.broker.declareQueue({
+        name, durable: spec.mqttQos === 1, autoDelete: spec.mqttQos === 0, arguments: quorum ? { "x-queue-type": "quorum" } : {},
+      });
+      for (const f of spec.topicFilters.length > 0 ? spec.topicFilters : ["#"]) {
+        this.broker.bind({ source, destination: name, routingKey: mqttToRoutingKey(f, true) });
+      }
+    } catch (e) {
+      this.issue(spec.id, "error", "amqp", describeError(e));
+      return null;
+    }
+    this.record("subscribed", null, { consumer: spec.name, queue: name, filters: spec.topicFilters.join(", "), exchange: source });
+    return name;
+  }
+
+  /**
+   * Sets up a shovel or federation link. Exchange federation declares an internal queue bound to
+   * the upstream exchange with the binding keys of the downstream exchange, like the plugin does.
+   * https://www.rabbitmq.com/docs/federated-exchanges#details
+   */
+  private buildLink(spec: LinkSpec, exchangeNames: ReadonlyMap<string, string>): void {
+    const v = this.scenario.rabbitmqVersion;
+    const feature = spec.kind === "shovel" ? "plugin.shovel" : "plugin.federation";
+    if (!isAvailable(feature, v)) {
+      this.issue(spec.id, "error", "link.unavailable");
+      return;
+    }
+    const rt: LinkRt = { spec, queue: null, exchange: "", routingKey: spec.routingKey, tag: null, transferred: 0, inFlight: 0, done: false };
+    this.links.set(spec.id, rt);
+    const dstExchange = exchangeNames.get(spec.destination);
+    const dstQueue = this.queueNames.get(spec.destination);
+    if (spec.kind === "federation-exchange") {
+      const up = exchangeNames.get(spec.source);
+      if (up === undefined || dstExchange === undefined) return;
+      const name = `federation: ${up} -> ${dstExchange}`;
+      const down = this.scenario.topology.bindings.filter((b) => b.source === spec.destination);
+      try {
+        this.broker.declareQueue({ name, durable: true, arguments: {} });
+        // Bindings are copied with their arguments, so federated headers exchanges match too.
+        // Without downstream bindings nothing is federated: nobody downstream wants the messages.
+        for (const b of down) {
+          this.broker.bind({ source: up, destination: name, routingKey: b.routingKey, arguments: b.arguments });
+        }
+      } catch (e) {
+        this.issue(spec.id, "error", "amqp", describeError(e));
+        return;
+      }
+      rt.queue = name;
+      rt.exchange = dstExchange;
+    } else {
+      rt.queue = this.queueNames.get(spec.source) ?? null;
+      if (spec.kind === "federation-queue") {
+        if (dstQueue === undefined) return;
+        rt.exchange = "";
+        rt.routingKey = dstQueue;
+      } else if (dstExchange !== undefined) {
+        rt.exchange = dstExchange;
+      } else if (dstQueue !== undefined) {
+        rt.exchange = "";
+        rt.routingKey = dstQueue;
+      } else return;
+      if (rt.queue !== null && this.broker.stream(rt.queue) !== undefined) {
+        this.issue(spec.id, "error", "link.streamSource");
+        rt.queue = null;
+        return;
+      }
+    }
+    if (spec.kind !== "federation-queue") this.startLink(rt);
+  }
+
+  private startLink(l: LinkRt): void {
+    if (l.queue === null || l.tag !== null || l.done) return;
+    const tag = `link.${l.spec.id}`;
+    try {
+      this.broker.consume(l.queue, {
+        consumerTag: tag, prefetch: l.spec.prefetch, autoAck: l.spec.kind === "shovel" && l.spec.ackMode === "no-ack",
+        onDelivery: (d) => this.onLinkDelivery(l, d),
+      });
+    } catch (e) {
+      this.issue(l.spec.id, "error", "amqp", describeError(e));
+      return;
+    }
+    l.tag = tag;
+    this.linkByTag.set(tag, l);
+  }
+
+  private stopLink(l: LinkRt): void {
+    if (l.tag === null) return;
+    this.broker.cancel(l.tag);
+    this.linkByTag.delete(l.tag);
+    l.tag = null;
+  }
+
+  /**
+   * A federated queue only fetches from upstream while it has consumers of its own.
+   * https://www.rabbitmq.com/docs/federated-queues#how-it-works
+   */
+  private syncFederatedQueues(): void {
+    for (const l of this.links.values()) {
+      if (l.spec.kind !== "federation-queue") continue;
+      const wanted = [...this.consumers.values()].some((c) => c.spec.queue === l.spec.destination && c.tags.length > 0);
+      if (wanted) this.startLink(l);
+      else this.stopLink(l);
+    }
+  }
+
+  private onLinkDelivery(l: LinkRt, d: Delivery): void {
+    l.inFlight++;
+    const tag = d.consumerTag;
+    this.scheduler.after(l.spec.latencyMs, () => {
+      l.inFlight--;
+      this.transfer(l, d, tag);
+      this.afterEvent();
+    });
+  }
+
+  private transfer(l: LinkRt, d: Delivery, tag: string): void {
+    // The link stopped meanwhile: the broker already took the unacknowledged message back.
+    if (l.tag !== tag) return;
+    const props = d.message.properties;
+    const headers = { ...props.headers };
+    const settle = (): void => {
+      if (l.tag === tag && !(l.spec.kind === "shovel" && l.spec.ackMode === "no-ack")) this.broker.ack(tag, d.deliveryTag);
+    };
+    if (l.spec.kind === "federation-exchange") {
+      // max-hops: a message that already crossed this many links is not forwarded again.
+      const hops = Array.isArray(headers["x-received-from"]) ? headers["x-received-from"].length : 0;
+      if (hops >= l.spec.maxHops) {
+        this.record("link-dropped", d.message.id, { link: l.spec.name, hops });
+        settle();
+        return;
+      }
+      const prev = Array.isArray(headers["x-received-from"]) ? headers["x-received-from"] : [];
+      headers["x-received-from"] = [...prev, { uri: "amqp://upstream", exchange: this.scenario.topology.exchanges.find((x) => x.id === l.spec.source)?.name ?? "", redelivered: d.redelivered }];
+    } else if (l.spec.kind === "shovel") {
+      headers["x-shovelled"] = [{ "shovel-name": l.spec.name, "shovel-type": "dynamic", "src-queue": d.queue }];
+    }
+    const key = l.routingKey ?? d.message.routingKey;
+    this.linkPublishing = l;
+    try {
+      this.broker.publish(l.exchange, key, { ...props, headers }, { bodySize: d.message.bodySize });
+      l.transferred++;
+      this.record("link-transferred", d.message.id, { link: l.spec.name, from: d.queue, to: l.exchange === "" ? key : l.exchange });
+    } catch (e) {
+      this.issue(l.spec.id, "error", "amqp", describeError(e));
+      this.record("link-error", d.message.id, { link: l.spec.name });
+    } finally {
+      this.linkPublishing = null;
+    }
+    // on-confirm and on-publish both settle after the republish here: confirms are synchronous in the model.
+    settle();
+    if (l.spec.deleteAfter !== null && l.transferred >= l.spec.deleteAfter) {
+      l.done = true;
+      this.stopLink(l);
+      this.record("link-done", null, { link: l.spec.name, count: l.transferred });
     }
   }
 
@@ -344,16 +622,35 @@ export class Simulation {
     }
 
     for (const spec of s.clients.consumers) {
-      const queueName = spec.queue === null ? null : (this.queueNames.get(spec.queue) ?? null);
-      if (spec.queue === null) this.issue(spec.id, "warning", "consumer.notConnected");
+      const mqtt = isMqtt(spec.protocol);
+      let queueName = mqtt || spec.queue === null ? null : (this.queueNames.get(spec.queue) ?? null);
+      const linked = mqtt ? spec.subscribeTo !== null : spec.queue !== null;
+      if (!linked) this.issue(spec.id, "warning", mqtt ? "consumer.notSubscribed" : "consumer.notConnected");
       const rt: ConsumerRt = {
         spec, queueName, tags: [], buffer: [], current: null, timer: null,
         view: { delivered: 0, acked: 0, requeued: 0, rejected: 0, filteredOut: 0 },
-        stream: spec.queue !== null && (this.superPartitions.has(spec.queue) || this.broker.stream(queueName ?? "") !== undefined),
+        stream: !mqtt && spec.queue !== null && (this.superPartitions.has(spec.queue) || this.broker.stream(queueName ?? "") !== undefined),
+        subscription: null,
       };
       this.consumers.set(spec.id, rt);
+      if (!linked || !this.protocolOk(spec.id, spec.protocol)) { rt.queueName = null; continue; }
+      if (spec.protocol === "stream" && !rt.stream) {
+        this.issue(spec.id, "error", "protocol.streamOnly");
+        rt.queueName = null;
+        continue;
+      }
+      if (!this.connect(spec.id)) { rt.queueName = null; continue; }
+      if (mqtt) {
+        queueName = this.subscribe(spec, exchangeName);
+        rt.queueName = queueName;
+        rt.subscription = queueName;
+        if (queueName === null) continue;
+      }
       if (spec.active) this.startConsumer(rt);
     }
+
+    for (const l of s.links) this.buildLink(l, exchangeName);
+    this.syncFederatedQueues();
 
     for (const spec of s.clients.producers) {
       let exchange: string | null = null;
@@ -363,9 +660,21 @@ export class Simulation {
       else if (spec.exchange !== null) exchange = exchangeName.get(spec.exchange) ?? null;
       if (spec.exchange === null) this.issue(spec.id, "warning", "producer.notConnected");
       const superSpec = s.topology.queues.find((q) => q.id === spec.exchange && q.type === "super-stream");
+      if (exchange !== null && !this.protocolOk(spec.id, spec.protocol)) exchange = null;
+      if (exchange !== null && isMqtt(spec.protocol) && s.topology.exchanges.find((x) => x.id === spec.exchange)?.type !== "topic") {
+        // https://www.rabbitmq.com/docs/mqtt#how-it-works
+        this.issue(spec.id, "error", "protocol.mqttNeedsTopic");
+        exchange = null;
+      }
+      if (exchange !== null && spec.protocol === "stream" && !superSpec && !(exchange === "" && spec.routingKeys.every((k) => this.broker.stream(k) !== undefined))) {
+        this.issue(spec.id, "error", "protocol.streamOnly");
+        exchange = null;
+      }
+      if (exchange !== null && !this.connect(spec.id)) exchange = null;
       const rt: ProducerRt = {
         spec, exchange, sent: 0, keyIndex: 0, partitions: superSpec ? superSpec.partitions : null, hashedKey: null,
-        view: { published: 0, unroutable: 0, returned: 0, nacked: 0, stopped: exchange === null },
+        view: { published: 0, unroutable: 0, returned: 0, nacked: 0, stopped: exchange === null, blocked: false },
+        delayedExchange: s.topology.exchanges.some((x) => x.id === spec.exchange && x.type === "x-delayed-message"),
       };
       this.producers.set(spec.id, rt);
       if (exchange !== null && spec.pattern !== "manual") {
@@ -404,12 +713,32 @@ export class Simulation {
     return this.scheduler.nextTime();
   }
 
-  /** Publishes one message from a producer now, whatever its pattern. */
+  /** Publishes one message from a producer now, whatever its pattern (not while an alarm blocks publishing). */
   publishOnce(producerId: string): void {
     const p = this.producers.get(producerId);
     if (!p || p.exchange === null) return;
+    if (this.broker.blocked) {
+      this.record("publisher-blocked", null, { producer: p.spec.name });
+      return;
+    }
     this.publishFrom(p);
     this.afterEvent();
+  }
+
+  private blockProducer(p: ProducerRt): void {
+    if (p.view.blocked) return;
+    p.view.blocked = true;
+    this.record("publisher-blocked", null, { producer: p.spec.name });
+  }
+
+  /** Alarm cleared: blocked producers continue where they stopped. */
+  private unblockProducers(): void {
+    for (const p of this.producers.values()) {
+      if (!p.view.blocked) continue;
+      p.view.blocked = false;
+      this.record("publisher-unblocked", null, { producer: p.spec.name });
+      if (!p.view.stopped && p.spec.pattern !== "manual") this.scheduler.after(0, () => this.fireProducer(p));
+    }
   }
 
   setConsumerActive(consumerId: string, active: boolean): void {
@@ -417,6 +746,7 @@ export class Simulation {
     if (!c) return;
     if (active && c.tags.length === 0) this.startConsumer(c);
     else if (!active && c.tags.length > 0) this.stopConsumer(c);
+    this.syncFederatedQueues();
     this.afterEvent();
   }
 
@@ -430,8 +760,18 @@ export class Simulation {
 
   private fireProducer(p: ProducerRt): void {
     const spec = p.spec;
+    // A resource alarm blocks the connection: the client waits until the alarm clears.
+    if (this.broker.blocked) {
+      this.blockProducer(p);
+      return;
+    }
     const n = spec.pattern === "burst" ? spec.burstSize : 1;
-    for (let i = 0; i < n && !p.view.stopped; i++) this.publishFrom(p);
+    for (let i = 0; i < n && !p.view.stopped && !this.broker.blocked; i++) this.publishFrom(p);
+    if (this.broker.blocked && !p.view.stopped) {
+      this.blockProducer(p);
+      this.afterEvent();
+      return;
+    }
     if (!p.view.stopped) {
       const delay =
         spec.pattern === "burst" ? spec.burstIntervalMs
@@ -459,21 +799,32 @@ export class Simulation {
       p.hashedKey = key;
       key = p.partitions[partitionFor(key, p.partitions.length)] ?? key;
     }
-    const props: MessageProperties = { deliveryMode: spec.persistent ? 2 : 1 };
+    const mqtt = isMqtt(spec.protocol);
+    if (mqtt) key = mqttToRoutingKey(key);
+    // MQTT QoS 1 and stream protocol messages are persistent; MQTT QoS 0 messages are not.
+    const persistent = mqtt ? spec.mqttQos === 1 : spec.protocol === "stream" ? true : spec.persistent;
+    const props: MessageProperties = { deliveryMode: persistent ? 2 : 1 };
     if (Object.keys(spec.headers).length > 0) props.headers = { ...spec.headers };
     if (spec.priority !== null) props.priority = spec.priority;
     if (spec.expiration !== null) props.expiration = String(spec.expiration);
-    if (spec.delayMs !== null) props.headers = { ...props.headers, "x-opt-delivery-time": this.scheduler.now + spec.delayMs };
+    if (spec.delayMs !== null) {
+      // Delayed-message exchange: x-delay (ms); quorum queues 4.4+: x-opt-delivery-time (absolute).
+      props.headers = p.delayedExchange
+        ? { ...props.headers, "x-delay": spec.delayMs }
+        : { ...props.headers, "x-opt-delivery-time": this.scheduler.now + spec.delayMs };
+    }
+    props.messageId = `${spec.name}-${p.sent + 1}`;
     if (filterValue !== undefined) props.headers = { ...props.headers, "x-stream-filter-value": filterValue };
 
     p.sent++;
     this.publishing = p;
     try {
-      const out = this.broker.publish(p.exchange, key, props, { mandatory: spec.mandatory, bodySize: spec.bodySize });
+      // Only AMQP 0-9-1 has the mandatory flag; AMQP 1.0 settles unroutable messages as released.
+      const out = this.broker.publish(p.exchange, key, props, { mandatory: spec.protocol === "amqp091" && spec.mandatory, bodySize: spec.bodySize });
       p.view.published++;
       if (out.queues.length === 0) p.view.unroutable++;
-      if (out.returned) p.view.returned++;
-      if (spec.confirms && out.confirm === "nack") p.view.nacked++;
+      if (out.returned || (spec.protocol === "amqp10" && out.queues.length === 0 && !p.delayedExchange)) p.view.returned++;
+      if (confirmsOf(spec) && out.confirm === "nack") p.view.nacked++;
     } catch (e) {
       // A channel error closes the producer's channel: it stops publishing.
       p.view.stopped = true;
@@ -502,8 +853,8 @@ export class Simulation {
   }
 
   private startConsumer(c: ConsumerRt): void {
-    if (c.queueName === null || c.spec.queue === null) return;
-    const targets = this.superPartitions.get(c.spec.queue) ?? [c.queueName];
+    if (c.queueName === null) return;
+    const targets = (c.subscription === null && c.spec.queue !== null ? this.superPartitions.get(c.spec.queue) : undefined) ?? [c.queueName];
     this.record("consumer-started", null, { consumer: c.spec.name, queue: c.queueName });
     for (const [i, queue] of targets.entries()) {
       const tag = targets.length > 1 ? `ctag.${c.spec.id}@${i}` : `ctag.${c.spec.id}`;
@@ -513,7 +864,7 @@ export class Simulation {
         this.broker.consume(queue, {
           consumerTag: tag,
           prefetch: c.spec.prefetch,
-          autoAck: c.spec.autoAck,
+          autoAck: autoAckOf(c.spec),
           priority: c.spec.priority,
           ...(c.stream ? { stream: this.streamOptions(c.spec) } : {}),
           onDelivery: (d) => this.onDelivery(c, d),
@@ -555,7 +906,7 @@ export class Simulation {
     if (c.timer) this.scheduler.cancel(c.timer);
     c.timer = null;
     // With auto-ack the broker already forgot these messages: they are lost.
-    const lost = c.spec.autoAck ? c.buffer.length + (c.current ? 1 : 0) : 0;
+    const lost = autoAckOf(c.spec) ? c.buffer.length + (c.current ? 1 : 0) : 0;
     c.buffer = [];
     c.current = null;
     const tags = c.tags;
@@ -582,11 +933,14 @@ export class Simulation {
     const d = c.current;
     c.current = null;
     c.timer = null;
-    if (d && c.tags.includes(d.consumerTag) && !c.spec.autoAck) {
-      const failed = c.spec.failureRate > 0 && this.rng.next() < c.spec.failureRate;
+    if (d && c.tags.includes(d.consumerTag) && !autoAckOf(c.spec)) {
+      // MQTT has no negative acknowledgement: a QoS 1 subscriber always sends PUBACK.
+      const failed = !isMqtt(c.spec.protocol) && c.spec.failureRate > 0 && this.rng.next() < c.spec.failureRate;
+      const action = c.spec.onFailure;
       if (!failed) this.broker.ack(d.consumerTag, d.deliveryTag);
-      else if (c.spec.onFailure === "requeue") this.broker.nack(d.consumerTag, d.deliveryTag, { requeue: true });
-      else this.broker.reject(d.consumerTag, d.deliveryTag, c.spec.onFailure === "reject-requeue");
+      else if (c.spec.protocol === "amqp10") this.broker.settleOutcome(d.consumerTag, d.deliveryTag, action === "released" || action === "modified" ? action : action === "reject" ? "rejected" : "released");
+      else if (action === "reject" || action === "reject-requeue") this.broker.reject(d.consumerTag, d.deliveryTag, action === "reject-requeue");
+      else this.broker.nack(d.consumerTag, d.deliveryTag, { requeue: true });
     }
     this.processNext(c);
     this.afterEvent();
@@ -680,16 +1034,19 @@ export class Simulation {
   }
 
   private consumerName(tag: string): string {
-    return this.consumerByTag.get(tag)?.spec.name ?? tag;
+    return this.consumerByTag.get(tag)?.spec.name ?? this.linkByTag.get(tag)?.spec.name ?? tag;
   }
 
   private onBrokerEvent(e: BrokerEvent): void {
     switch (e.type) {
       case "published": {
         const p = this.publishing;
+        // Event exchange messages are recorded as "broker-event".
+        if (!p && e.exchange === EVENT_EXCHANGE) break;
         if (p && p.spec.exchange !== DEFAULT_EXCHANGE_ID) this.pulse(edgeIds.producer(p.spec.id), "msg", e.messageId, this.lastStage(e.messageId) + 1);
+        if (this.linkPublishing) this.pulse(edgeIds.link(this.linkPublishing.spec.id), "msg", e.messageId, this.lastStage(e.messageId) + 1);
         this.record("published", e.messageId, {
-          producer: p?.spec.name ?? "", exchange: e.exchange, key: e.routingKey, ...(p && p.hashedKey !== null ? { hashed: p.hashedKey } : {}),
+          producer: p?.spec.name ?? this.linkPublishing?.spec.name ?? "", exchange: e.exchange, key: e.routingKey, ...(p && p.hashedKey !== null ? { hashed: p.hashedKey } : {}),
         });
         break;
       }
@@ -707,7 +1064,8 @@ export class Simulation {
         break;
       }
       case "unroutable":
-        this.record(e.returned ? "returned" : "unroutable", e.messageId, {});
+        if (this.publishing?.spec.protocol === "amqp10") this.record("unroutable-released", e.messageId, {});
+        else this.record(e.returned ? "returned" : "unroutable", e.messageId, {});
         break;
       case "enqueued": {
         const c = this.counters(e.queue);
@@ -734,7 +1092,7 @@ export class Simulation {
         break;
       }
       case "confirmed":
-        if (!e.ack && this.publishing?.spec.confirms === true) this.record("confirm-nack", e.messageId, {});
+        if (!e.ack && this.publishing && confirmsOf(this.publishing.spec)) this.record("confirm-nack", e.messageId, {});
         break;
       case "delivered": {
         const c = this.counters(e.queue);
@@ -807,6 +1165,16 @@ export class Simulation {
       }
       case "purged":
         this.record("purged", null, { queue: e.queue, count: e.count });
+        break;
+      case "delayed":
+        this.record("delayed", e.messageId, { exchange: e.exchange, until: e.until });
+        break;
+      case "broker-event":
+        this.record("broker-event", null, { name: e.name });
+        break;
+      case "alarm":
+        this.record("alarm", null, { resource: e.resource, active: e.active, usage: e.usage, limit: e.limit });
+        if (!this.broker.blocked) this.scheduler.after(0, () => this.unblockProducers());
         break;
       default:
         break;
@@ -892,6 +1260,8 @@ export class Simulation {
         unacked: c.tags.reduce((n, tag) => n + (this.broker.consumerUnacked(tag) ?? 0), 0),
         buffered: c.buffer.length,
         busy: c.current !== null,
+        subscription: c.subscription,
+        subscriptionReady: c.subscription === null ? 0 : (this.broker.queue(c.subscription)?.readyCount ?? 0),
       };
     }
     return {
@@ -902,13 +1272,42 @@ export class Simulation {
       bindings: Object.fromEntries(this.bindingHits),
       issues: this.issues,
       hasPendingWork: this.scheduler.nextTime() !== null,
+      broker: this.brokerView(),
+      links: Object.fromEntries([...this.links].map(([id, l]) => [id, { transferred: l.transferred, inFlight: l.inFlight, running: l.tag !== null, done: l.done }])),
     };
+  }
+
+  private brokerView(): BrokerView {
+    const usage = this.broker.resourceUsage();
+    const delayed: Record<string, number> = {};
+    for (const x of this.scenario.topology.exchanges) {
+      if (x.type !== "x-delayed-message") continue;
+      const n = this.broker.delayedCount(x.name);
+      if (n > 0) delayed[x.id] = n;
+    }
+    const alarms: AlarmResource[] = [];
+    const b = this.scenario.broker;
+    if (b.memoryLimit !== null && usage.memory >= b.memoryLimit) alarms.push("memory");
+    if (b.diskLimit !== null && usage.disk >= b.diskLimit) alarms.push("disk");
+    return { memory: usage.memory, disk: usage.disk, alarms, delayed };
   }
 
   /** Full trace (bounded), for tests and exports. */
   traceSince(sinceSeq: number): TraceEvent[] {
     return this.trace.filter((e) => e.seq > sinceSeq);
   }
+}
+
+/** MQTT QoS 0 subscribers receive without acknowledgements; everyone else follows the autoAck setting. */
+function autoAckOf(c: ConsumerSpec): boolean {
+  if (isMqtt(c.protocol)) return c.mqttQos === 0;
+  return c.protocol === "stream" ? false : c.autoAck;
+}
+
+/** Publisher confirms: MQTT QoS 1 (PUBACK) and the stream protocol always confirm. */
+function confirmsOf(p: ProducerSpec): boolean {
+  if (isMqtt(p.protocol)) return p.mqttQos === 1;
+  return p.protocol === "stream" ? true : p.confirms;
 }
 
 /** Formats a header value compactly for display (used by inspectors and exports). */

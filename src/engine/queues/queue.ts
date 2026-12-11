@@ -225,6 +225,11 @@ export class MessageQueue {
     return out;
   }
 
+  /** Every message the queue holds: ready, delayed and pending dead letters. */
+  all(): QueuedMessage[] {
+    return [...this.list(Infinity), ...this.pendingDeadLetters.map((p) => p.qm)];
+  }
+
   purge(): QueuedMessage[] {
     const all = [...this.levels.flatMap((l) => l.splice(0)), ...this.delayed.splice(0)];
     this.ready = 0;

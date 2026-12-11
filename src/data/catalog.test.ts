@@ -9,9 +9,9 @@ import { CATALOG } from "./catalog";
 const runnable = CATALOG.filter((e) => e.build !== undefined && e.plannedFor === undefined);
 
 describe("demo catalog", () => {
-  it("has unique ids and covers queues, streams and cluster", () => {
+  it("has unique ids and covers queues, streams, integration and cluster", () => {
     expect(new Set(CATALOG.map((e) => e.id)).size).toBe(CATALOG.length);
-    expect(new Set(CATALOG.map((e) => e.area))).toEqual(new Set(["queues", "streams", "cluster"]));
+    expect(new Set(CATALOG.map((e) => e.area))).toEqual(new Set(["queues", "streams", "integration", "cluster"]));
     for (const e of CATALOG) expect(e.build !== undefined || e.plannedFor !== undefined).toBe(true);
   });
 
@@ -36,7 +36,7 @@ describe("demo catalog", () => {
     const hinted = runnable.filter((e) => lint(e.build!("4.4")).length > 0).map((e) => e.id);
     expect(hinted).toEqual([
       "alternate-exchange", "overflow-dlx", "ttl-expiry", "quorum-poison", "classic-vs-quorum", "quorum-delayed-retry",
-      "stream-replay", "super-stream", "stream-filter",
+      "stream-replay", "super-stream", "stream-filter", "amqp10-outcomes", "event-exchange", "shovel",
     ]);
     for (const e of hinted) {
       const codes = new Set(lint(CATALOG.find((x) => x.id === e)!.build!("4.4")).map((h) => h.code));

@@ -3,14 +3,21 @@ import { type ReactNode, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { featureStatus, isAvailable } from "../../engine/features";
-import type { ExchangeType } from "../../engine/model";
+import { effectiveMaxMessageSize } from "../../engine/broker";
+import { CORE_EXCHANGE_TYPES, EXCHANGE_TYPES, type ExchangeType } from "../../engine/model";
 import type { DelayedRetryType, OverflowMode } from "../../engine/queues/queue";
 import {
+  CLIENT_PROTOCOLS,
+  type ClientProtocol,
   type ConsumerSpec,
   DEFAULT_EXCHANGE_ID,
   type FailureAction,
   type ExchangeSpec,
+  HASH_PROPERTIES,
+  LINK_KINDS,
+  type LinkSpec,
   PRODUCER_PATTERNS,
+  SHOVEL_ACK_MODES,
   type ProducerPattern,
   type ProducerSpec,
   type QueueSpec,
@@ -18,19 +25,51 @@ import {
   type Scenario,
   STREAM_OFFSETS,
   type StreamOffset,
+  isMqtt,
   isSuperStream,
 } from "../../engine/scenario";
 import { type MessageView, type StreamView, formatHeaderValue } from "../../engine/simulation";
 import { InfoTip } from "../InfoTip";
 import { simSend, useSim } from "../simStore";
-import { align, canConnect, connect, removeEdge, removeNode, renameQueue, select, update, useEditor } from "./editor";
+import { addLink, align, canConnect, connect, linkKindsFor, removeEdge, removeNode, renameQueue, select, update, useEditor } from "./editor";
 import { CheckField, KeyValueField, LinesField, NumberField, type Option, SelectField, TextField } from "./fields";
 import { useFormat } from "./format";
 import { gateReason } from "./gate";
 import { buildEdges } from "./graph";
 import { useProblems } from "./problems";
 
-const EXCHANGE_TYPES: ExchangeType[] = ["direct", "fanout", "topic", "headers"];
+/** Why an exchange type cannot be declared in this version (plugin types), or null. */
+function exchangeTypeGate(t: TFunction, type: ExchangeType, v: Scenario["rabbitmqVersion"]): string | null {
+  if (type === "x-local-random") return gateReason(t, "exchange.localRandom", v);
+  if (type === "x-consistent-hash") return gateReason(t, "plugin.consistentHash", v);
+  if (type === "x-delayed-message") return gateReason(t, "plugin.delayedMessage", v);
+  return null;
+}
+
+type HashOn = "routing-key" | "header" | (typeof HASH_PROPERTIES)[number];
+
+function protocolOptions(t: TFunction, v: Scenario["rabbitmqVersion"]): Array<Option<ClientProtocol>> {
+  const gate = (p: ClientProtocol): string | null =>
+    p === "amqp10" ? gateReason(t, "protocol.amqp10.core", v)
+    : p === "mqtt5" ? gateReason(t, "protocol.mqtt5", v)
+    : p === "stream" ? gateReason(t, "protocol.stream", v)
+    : null;
+  return CLIENT_PROTOCOLS.map((p) => ({ value: p, label: t(`protocol.${p}`), disabledReason: gate(p) }));
+}
+
+/**
+ * STOMP destination that addresses the same exchange and routing key.
+ * https://www.rabbitmq.com/docs/stomp#d
+ */
+function stompDestination(s: Scenario, exchange: string | null, key: string): string {
+  if (exchange === null) return "-";
+  if (exchange === DEFAULT_EXCHANGE_ID) return `/amq/queue/${key}`;
+  const name = s.topology.exchanges.find((x) => x.id === exchange)?.name ?? exchange;
+  if (name === "amq.topic") return `/topic/${key}`;
+  return `/exchange/${name}${key === "" ? "" : `/${key}`}`;
+}
+
+const QOS_OPTIONS: Array<Option<"0" | "1">> = [{ value: "0", label: "QoS 0" }, { value: "1", label: "QoS 1" }];
 const NONE = "@none";
 const RETRY_TYPES: readonly DelayedRetryType[] = ["all", "failed", "returned"];
 
@@ -123,9 +162,13 @@ function ExchangeInspector({ x, s }: { x: ExchangeSpec; s: Scenario }) {
       <Section title={t("insp.settings")}>
         <TextField label={t("insp.name")} value={x.name} mono onCommit={(v) => set((e) => { e.name = v; })} />
         <SelectField
-          label={t("insp.exchangeType")} info={`exchange.${x.type}`} value={x.type} options={EXCHANGE_TYPES.map((v) => ({ value: v, label: v }))}
+          label={t("insp.exchangeType")} info={`exchange.${x.type}`} value={x.type}
+          options={EXCHANGE_TYPES.map((v) => ({ value: v, label: v, disabledReason: exchangeTypeGate(t, v, s.rabbitmqVersion) }))}
+          hint={exchangeTypeGate(t, x.type, s.rabbitmqVersion) ?? (x.type.startsWith("x-") ? t(`insp.pluginHint.${x.type}`) : undefined)}
           onChange={(v) => set((e) => { e.type = v; })}
         />
+        {x.type === "x-delayed-message" && <DelayedOptions x={x} s={s} set={set} />}
+        {x.type === "x-consistent-hash" && <HashOptions x={x} set={set} />}
         <CheckField label={t("insp.durable")} info="durable" checked={x.durable} onChange={(v) => set((e) => { e.durable = v; })} />
         <CheckField label={t("exchange.internal")} info="internal" hint={t("insp.internalHint")} checked={x.internal} onChange={(v) => set((e) => { e.internal = v; })} />
         <SelectField
@@ -142,7 +185,8 @@ function ExchangeInspector({ x, s }: { x: ExchangeSpec; s: Scenario }) {
                 <button type="button" className="link" onClick={() => select({ type: "edge", id: `b:${b.id}` })}>
                   {nameOf(b.destination)}
                 </button>
-                {x.type !== "fanout" && x.type !== "headers" && <code>{b.routingKey === "" ? '""' : b.routingKey}</code>}
+                {x.type === "x-consistent-hash" ? <span>{t("insp.weightN", { n: b.routingKey })}</span>
+                  : x.type !== "fanout" && x.type !== "headers" && x.type !== "x-local-random" && <code>{b.routingKey === "" ? '""' : b.routingKey}</code>}
                 <span className="muted">{t("insp.hitsN", { n: f.num(hits?.[b.id] ?? 0) })}</span>
               </li>
             ))}
@@ -151,6 +195,150 @@ function ExchangeInspector({ x, s }: { x: ExchangeSpec; s: Scenario }) {
         <AddBinding x={x} s={s} />
         <p className="field-hint">{t("insp.bindingHowTo")}</p>
       </Section>
+      <LinksSection id={x.id} s={s} />
+    </>
+  );
+}
+
+/** Shovels and federation links that start or end at this node, plus a keyboard path to add one. */
+function LinksSection({ id, s }: { id: string; s: Scenario }) {
+  const { t } = useTranslation();
+  const nameOf = (n: string): string => s.topology.queues.find((q) => q.id === n)?.name ?? s.topology.exchanges.find((x) => x.id === n)?.name ?? n;
+  const mine = s.links.filter((l) => l.source === id || l.destination === id);
+  const targets = [...s.topology.queues, ...s.topology.exchanges]
+    .flatMap((n) => linkKindsFor(s, id, n.id).map((k) => ({ value: `${k}|${n.id}`, label: `${t(`link.kind.${k}`)} → ${n.name || n.id}` })));
+  const [target, setTarget] = useState("");
+  const chosen = targets.some((o) => o.value === target) ? target : (targets[0]?.value ?? "");
+  const v = s.rabbitmqVersion;
+  if (mine.length === 0 && targets.length === 0) return null;
+  return (
+    <Section title={t("insp.links")} info="links">
+      {mine.length > 0 && (
+        <ul className="plain">
+          {mine.map((l) => (
+            <li key={l.id}>
+              <button type="button" className="link" onClick={() => select({ type: "edge", id: `l:${l.id}` })}>{l.name}</button>{" "}
+              <span className="muted">{t(`link.kind.${l.kind}`)}: {nameOf(l.source)} → {nameOf(l.destination)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {targets.length > 0 && (
+        <div className="add-binding">
+          <SelectField label={t("insp.linkTo")} value={chosen} options={targets} onChange={setTarget} />
+          <button
+            type="button" className="ctl"
+            onClick={() => {
+              const [k, dest] = chosen.split("|");
+              const kind = LINK_KINDS.find((x) => x === k);
+              if (kind && dest !== undefined) addLink(kind, id, dest);
+            }}
+            disabled={chosen === "" || gateReason(t, chosen.startsWith("shovel") ? "plugin.shovel" : "plugin.federation", v) !== null}
+          >{t("insp.addLink")}</button>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function LinkInspector({ linkId, s }: { linkId: string; s: Scenario }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const l = s.links.find((x) => x.id === linkId);
+  const view = useSim((st) => st.snap?.links[linkId]);
+  if (!l) return <p className="muted">{t("insp.gone")}</p>;
+  const set = (fn: (e: LinkSpec) => void): void => update((d) => { const e = d.links.find((y) => y.id === linkId); if (e) fn(e); });
+  const nameOf = (n: string): string => s.topology.queues.find((q) => q.id === n)?.name ?? s.topology.exchanges.find((x) => x.id === n)?.name ?? n;
+  const shovel = l.kind === "shovel";
+  const toQueue = s.topology.queues.some((q) => q.id === l.destination);
+  const gate = gateReason(t, shovel ? "plugin.shovel" : "plugin.federation", s.rabbitmqVersion);
+  return (
+    <>
+      <p className="insp-route">
+        <button type="button" className="link" onClick={() => select({ type: "node", id: l.source })}>{nameOf(l.source)}</button>
+        <span aria-hidden="true"> → </span><span className="sr-only">{t("insp.to")}</span>
+        <button type="button" className="link" onClick={() => select({ type: "node", id: l.destination })}>{nameOf(l.destination)}</button>
+      </p>
+      <p className="muted">{t(`link.help.${l.kind}`)}</p>
+      {gate !== null && <p className="note">{gate}</p>}
+      <Section title={t("insp.live")}>
+        <dl className="stats">
+          <Stat label={t("link.transferred")} value={f.num(view?.transferred ?? 0)} />
+          <Stat label={t("link.inFlight")} value={f.num(view?.inFlight ?? 0)} />
+          <Stat label={t("link.state")} value={view === undefined ? "-" : view.done ? t("link.done") : view.running ? t("link.running") : t("link.waiting")} />
+        </dl>
+      </Section>
+      <Section title={t(`link.kind.${l.kind}`)} info={`link.${l.kind}`}>
+        <TextField label={t("insp.name")} value={l.name} onCommit={(v) => set((e) => { e.name = v; })} />
+        {shovel && !toQueue && (
+          <TextField
+            label={t("insp.routingKey")} mono value={l.routingKey ?? ""} placeholder={t("link.keepKey")}
+            onCommit={(v) => set((e) => { e.routingKey = v === "" ? null : v; })}
+          />
+        )}
+        {shovel && (
+          <SelectField
+            label={t("link.ackMode")} info="shovelAckMode" value={l.ackMode}
+            options={SHOVEL_ACK_MODES.map((m) => ({ value: m, label: m }))} hint={t(`link.ackHint.${l.ackMode}`)}
+            onChange={(v) => set((e) => { e.ackMode = v; })}
+          />
+        )}
+        <NumberField label={t("insp.prefetch")} min={1} max={65535} value={l.prefetch} onCommit={(v) => set((e) => { e.prefetch = v ?? 1000; })} />
+        {shovel && (
+          <NumberField
+            label={t("link.deleteAfter")} min={1} nullable placeholder={t("link.never")} value={l.deleteAfter}
+            onCommit={(v) => set((e) => { e.deleteAfter = v; })}
+          />
+        )}
+        {l.kind === "federation-exchange" && (
+          <NumberField label={t("link.maxHops")} info="maxHops" min={1} max={100} value={l.maxHops} onCommit={(v) => set((e) => { e.maxHops = v ?? 1; })} />
+        )}
+        <NumberField label={t("link.latency")} unit="ms" max={60000} value={l.latencyMs} hint={t("link.latencyHint")} onCommit={(v) => set((e) => { e.latencyMs = v ?? 0; })} />
+      </Section>
+      <button type="button" className="ctl small danger" onClick={() => removeEdge(`l:${l.id}`)}>{t("link.remove")}</button>
+      <ProblemsFor id={l.id} />
+    </>
+  );
+}
+
+function DelayedOptions({ x, s, set }: { x: ExchangeSpec; s: Scenario; set: (fn: (e: ExchangeSpec) => void) => void }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const held = useSim((st) => st.snap?.broker.delayed[x.id] ?? 0);
+  const deprecated = featureStatus("plugin.delayedMessage", s.rabbitmqVersion) === "deprecated";
+  return (
+    <>
+      <SelectField
+        label={t("insp.delayedType")} info="delayedType" value={x.delayedType}
+        options={CORE_EXCHANGE_TYPES.map((v) => ({ value: v, label: v }))}
+        hint={deprecated ? t("insp.delayedDeprecated") : t("insp.delayedTypeHint")}
+        onChange={(v) => set((e) => { e.delayedType = v; })}
+      />
+      <dl className="stats"><Stat label={t("insp.heldMessages")} value={f.num(held)} /></dl>
+    </>
+  );
+}
+
+function HashOptions({ x, set }: { x: ExchangeSpec; set: (fn: (e: ExchangeSpec) => void) => void }) {
+  const { t } = useTranslation();
+  const hashOn: HashOn = x.hashHeader !== null ? "header" : (x.hashProperty ?? "routing-key");
+  const options: Array<Option<HashOn>> = [
+    { value: "routing-key", label: t("insp.hashOnKey") },
+    { value: "header", label: t("insp.hashOnHeader") },
+    ...HASH_PROPERTIES.map((v) => ({ value: v, label: v })),
+  ];
+  return (
+    <>
+      <SelectField
+        label={t("insp.hashOn")} info="hashOn" value={hashOn} options={options} hint={t("insp.hashOnHint")}
+        onChange={(v) => set((e) => {
+          e.hashHeader = v === "header" ? (e.hashHeader ?? "") : null;
+          e.hashProperty = v === "routing-key" || v === "header" ? null : v;
+        })}
+      />
+      {hashOn === "header" && (
+        <TextField label={t("insp.hashHeader")} mono value={x.hashHeader ?? ""} onCommit={(v) => set((e) => { e.hashHeader = v; })} />
+      )}
     </>
   );
 }
@@ -327,6 +515,7 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
           <ul className="mono kv">{extra.map(([k, a]) => <li key={k}>{k}={formatHeaderValue(a)}</li>)}</ul>
         </Section>
       )}
+      <LinksSection id={q.id} s={s} />
     </>
   );
 }
@@ -450,12 +639,23 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
           <Stat label={t("metrics.returned")} value={f.num(view?.returned ?? 0)} />
           <Stat label={t("metrics.nacked")} value={f.num(view?.nacked ?? 0)} />
         </dl>
+        {view?.blocked === true && <p className="note">{t("producer.blocked")}</p>}
         <button type="button" className="ctl small" onClick={() => simSend({ type: "publish", producerId: p.id })} disabled={p.exchange === null}>
           {t("producer.publishOne")}
         </button>
       </Section>
       <Section title={t("insp.settings")}>
         <TextField label={t("insp.name")} value={p.name} onCommit={(v) => set((e) => { e.name = v; })} />
+        <SelectField
+          label={t("insp.protocol")} info={`protocol.${p.protocol}`} value={p.protocol} options={protocolOptions(t, s.rabbitmqVersion)}
+          onChange={(v) => set((e) => { e.protocol = v; })}
+        />
+        {isMqtt(p.protocol) && (
+          <SelectField
+            label={t("insp.mqttQos")} info="mqttQos" value={p.mqttQos === 0 ? "0" : "1"} options={QOS_OPTIONS}
+            hint={t(`insp.mqttPubQos${p.mqttQos}`)} onChange={(v) => set((e) => { e.mqttQos = v === "0" ? 0 : 1; })}
+          />
+        )}
         <SelectField
           label={t("insp.publishTo")} info="publishTo" value={p.exchange ?? NONE} options={exchangeOptions(t, s, { none: true, defaultEx: true, superStreams: true })}
           onChange={(v) => set((e) => { e.exchange = v === NONE ? null : v; })}
@@ -469,7 +669,7 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
         )}
         <LinesField
           label={t("insp.routingKeys")} value={p.routingKeys}
-          hint={p.exchange === DEFAULT_EXCHANGE_ID ? t("insp.routingKeysDefault") : toSuper ? t(`insp.routingKeysSuper.${p.superStreamRouting}`) : t("insp.routingKeysHint")}
+          hint={isMqtt(p.protocol) ? t("insp.mqttTopicsHint") : p.exchange === DEFAULT_EXCHANGE_ID ? t("insp.routingKeysDefault") : toSuper ? t(`insp.routingKeysSuper.${p.superStreamRouting}`) : t("insp.routingKeysHint")}
           onCommit={(v) => set((e) => { const keys = v.filter((k, i) => k !== "" || i === 0); e.routingKeys = keys.length > 0 ? keys : [""]; })}
         />
         <SelectField label={t("insp.pattern")} info="pattern" value={p.pattern} options={patternOptions} onChange={(v) => set((e) => { e.pattern = v; })} />
@@ -486,16 +686,31 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
       </Section>
       <Section title={t("insp.messageProps")}>
         <NumberField label={t("insp.bodySize")} unit="B" value={p.bodySize} onCommit={(v) => set((e) => { e.bodySize = v ?? 0; })} />
-        <CheckField label={t("insp.persistent")} checked={p.persistent} onChange={(v) => set((e) => { e.persistent = v; })} />
+        <CheckField
+          label={t("insp.persistent")} checked={isMqtt(p.protocol) ? p.mqttQos === 1 : p.protocol === "stream" || p.persistent}
+          disabled={isMqtt(p.protocol) || p.protocol === "stream"} hint={isMqtt(p.protocol) || p.protocol === "stream" ? t("insp.setByProtocol") : undefined}
+          onChange={(v) => set((e) => { e.persistent = v; })}
+        />
         <NumberField label={t("insp.priority")} info="messagePriority" max={255} nullable placeholder={t("insp.noPriority")} value={p.priority} onCommit={(v) => set((e) => { e.priority = v; })} />
         <NumberField label={t("insp.expiration")} info="expiration" unit="ms" nullable placeholder={t("insp.unlimited")} value={p.expiration} onCommit={(v) => set((e) => { e.expiration = v; })} />
         <NumberField
           label={t("insp.delay")} info="delay" unit="ms" nullable placeholder={t("insp.none")} value={p.delayMs}
-          hint={gateReason(t, "qq.delayedMessages", s.rabbitmqVersion) ?? t("insp.delayHint")} onCommit={(v) => set((e) => { e.delayMs = v; })}
+          hint={s.topology.exchanges.some((x) => x.id === p.exchange && x.type === "x-delayed-message")
+            ? t("insp.delayExchangeHint")
+            : (gateReason(t, "qq.delayedMessages", s.rabbitmqVersion) ?? t("insp.delayHint"))}
+          onCommit={(v) => set((e) => { e.delayMs = v; })}
         />
         <KeyValueField label={t("insp.headers")} hint={t("insp.headersHint")} value={p.headers} onCommit={(v) => set((e) => { e.headers = v; })} />
-        <CheckField label={t("insp.mandatory")} info="mandatory" hint={t("insp.mandatoryHint")} checked={p.mandatory} onChange={(v) => set((e) => { e.mandatory = v; })} />
-        <CheckField label={t("insp.confirms")} info="confirms" checked={p.confirms} onChange={(v) => set((e) => { e.confirms = v; })} />
+        {p.protocol === "amqp091" && (
+          <CheckField label={t("insp.mandatory")} info="mandatory" hint={t("insp.mandatoryHint")} checked={p.mandatory} onChange={(v) => set((e) => { e.mandatory = v; })} />
+        )}
+        {p.protocol === "amqp10" && <p className="muted">{t("insp.amqp10Released")}</p>}
+        {p.protocol === "stomp" && <p className="muted">{t("insp.stompDestination", { destination: stompDestination(s, p.exchange, p.routingKeys[0] ?? "") })}</p>}
+        <CheckField
+          label={t("insp.confirms")} info="confirms" checked={isMqtt(p.protocol) ? p.mqttQos === 1 : p.protocol === "stream" || p.confirms}
+          disabled={isMqtt(p.protocol) || p.protocol === "stream"} hint={isMqtt(p.protocol) || p.protocol === "stream" ? t("insp.setByProtocol") : undefined}
+          onChange={(v) => set((e) => { e.confirms = v; })}
+        />
         <LinesField
           label={t("insp.filterValues")} info="streamFilter" value={p.filterValues} disabled={filterGate !== null}
           hint={filterGate ?? t("insp.filterValuesHint")} onCommit={(v) => set((e) => { e.filterValues = v.filter((x) => x !== ""); })}
@@ -519,6 +734,20 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
   const filterGate = gateReason(t, "stream.filter.bloom", version);
   const sacGate = gateReason(t, "stream.singleActiveConsumer", version);
   const offsetOptions: Array<Option<StreamOffset>> = STREAM_OFFSETS.map((o) => ({ value: o, label: t(`offset.${o}`) }));
+  const mqtt = isMqtt(c.protocol);
+  const failOptions: Array<Option<FailureAction>> = c.protocol === "amqp10"
+    ? [
+      { value: "released", label: t("insp.failReleased") },
+      { value: "modified", label: t("insp.failModified") },
+      { value: "reject", label: t("insp.failRejected") },
+    ]
+    : [
+      { value: "requeue", label: t("insp.failRequeue") },
+      { value: "reject-requeue", label: t("insp.failRejectRequeue") },
+      { value: "reject", label: t("insp.failReject") },
+    ];
+  const failValue: FailureAction = failOptions.some((o) => o.value === c.onFailure) ? c.onFailure : c.protocol === "amqp10" ? "released" : "requeue";
+  const autoAck = mqtt ? c.mqttQos === 0 : c.protocol !== "stream" && c.autoAck;
   return (
     <>
       <Section title={t("insp.live")}>
@@ -531,19 +760,46 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
           <Stat label={t("metrics.unacked")} value={f.num(view?.unacked ?? 0)} />
           <Stat label={t("metrics.buffered")} value={f.num(view?.buffered ?? 0)} />
         </dl>
-        <button type="button" className="ctl small" aria-pressed={active} disabled={c.queue === null} onClick={() => simSend({ type: "consumer", consumerId: c.id, active: !active })}>
+        {view?.subscription != null && <p className="muted">{t("insp.mqttQueue", { queue: view.subscription })}</p>}
+        {c.protocol === "stomp" && target && <p className="muted">{t("insp.stompDestination", { destination: `/amq/queue/${target.name}` })}</p>}
+        <button type="button" className="ctl small" aria-pressed={active} disabled={mqtt ? c.subscribeTo === null : c.queue === null} onClick={() => simSend({ type: "consumer", consumerId: c.id, active: !active })}>
           {active ? t("consumer.stop") : t("consumer.start")}
         </button>
       </Section>
       <Section title={t("insp.settings")}>
         <TextField label={t("insp.name")} value={c.name} onCommit={(v) => set((e) => { e.name = v; })} />
         <SelectField
-          label={t("insp.consumeFrom")} value={c.queue ?? NONE}
-          options={[{ value: NONE, label: t("insp.none") }, ...s.topology.queues.map((q) => ({ value: q.id, label: q.name || q.id }))]}
-          onChange={(v) => set((e) => { e.queue = v === NONE ? null : v; })}
+          label={t("insp.protocol")} info={`protocol.${c.protocol}`} value={c.protocol} options={protocolOptions(t, version)}
+          onChange={(v) => set((e) => { e.protocol = v; })}
         />
-        <CheckField label={t("insp.autoAck")} info="autoAck" hint={t("insp.autoAckHint")} checked={c.autoAck} onChange={(v) => set((e) => { e.autoAck = v; })} />
-        <NumberField label={t("insp.prefetch")} info="prefetch" hint={t("insp.prefetchHint")} max={65535} value={c.prefetch} disabled={c.autoAck} onCommit={(v) => set((e) => { e.prefetch = v ?? 0; })} />
+        {mqtt ? (
+          <>
+            <SelectField
+              label={t("insp.subscribeTo")} info="mqttSubscription" value={c.subscribeTo ?? NONE}
+              options={[{ value: NONE, label: t("insp.none") }, ...s.topology.exchanges.filter((x) => x.type === "topic").map((x) => ({ value: x.id, label: x.name || x.id }))]}
+              onChange={(v) => set((e) => { e.subscribeTo = v === NONE ? null : v; })}
+            />
+            <LinesField
+              label={t("insp.topicFilters")} value={c.topicFilters} hint={t("insp.topicFiltersHint")}
+              onCommit={(v) => set((e) => { const f2 = v.filter((x) => x !== ""); e.topicFilters = f2.length > 0 ? f2 : ["#"]; })}
+            />
+            <SelectField
+              label={t("insp.mqttQos")} info="mqttQos" value={c.mqttQos === 0 ? "0" : "1"} options={QOS_OPTIONS}
+              hint={t(`insp.mqttSubQos${c.mqttQos}`)} onChange={(v) => set((e) => { e.mqttQos = v === "0" ? 0 : 1; })}
+            />
+          </>
+        ) : (
+          <SelectField
+            label={t("insp.consumeFrom")} value={c.queue ?? NONE}
+            options={[{ value: NONE, label: t("insp.none") }, ...s.topology.queues.map((q) => ({ value: q.id, label: q.name || q.id }))]}
+            onChange={(v) => set((e) => { e.queue = v === NONE ? null : v; })}
+          />
+        )}
+        <CheckField
+          label={t("insp.autoAck")} info="autoAck" hint={mqtt || c.protocol === "stream" ? t("insp.setByProtocol") : t("insp.autoAckHint")}
+          checked={autoAck} disabled={mqtt || c.protocol === "stream"} onChange={(v) => set((e) => { e.autoAck = v; })}
+        />
+        <NumberField label={t("insp.prefetch")} info="prefetch" hint={mqtt ? t("insp.mqttPrefetchHint") : t("insp.prefetchHint")} max={65535} value={c.prefetch} disabled={autoAck} onCommit={(v) => set((e) => { e.prefetch = v ?? 0; })} />
         <NumberField label={t("insp.processing")} unit="ms" value={c.processingMs} onCommit={(v) => set((e) => { e.processingMs = v ?? 0; })} />
         <SelectField
           label={t("insp.distribution")} value={c.processing}
@@ -552,12 +808,8 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
         />
         <NumberField label={t("insp.failureRate")} unit="%" max={100} value={Math.round(c.failureRate * 100)} onCommit={(v) => set((e) => { e.failureRate = (v ?? 0) / 100; })} />
         <SelectField<FailureAction>
-          label={t("insp.onFailure")} info="onFailure" value={c.onFailure} disabled={c.autoAck}
-          options={[
-            { value: "requeue", label: t("insp.failRequeue") },
-            { value: "reject-requeue", label: t("insp.failRejectRequeue") },
-            { value: "reject", label: t("insp.failReject") },
-          ]}
+          label={t("insp.onFailure")} info={c.protocol === "amqp10" ? "amqp10Outcomes" : "onFailure"} value={failValue} disabled={autoAck || mqtt}
+          hint={mqtt ? t("insp.mqttNoNack") : undefined} options={failOptions}
           onChange={(v) => set((e) => { e.onFailure = v; })}
         />
         <NumberField
@@ -613,6 +865,7 @@ function EdgeInspector({ edgeId, s }: { edgeId: string; s: Scenario }) {
   const hits = useSim((st) => st.snap?.bindings);
   const edge = buildEdges(s).find((e) => e.id === edgeId);
   if (!edge) return <p className="muted">{t("insp.gone")}</p>;
+  if (edge.variant === "shovel" || edge.variant === "federation") return <LinkInspector linkId={edgeId.slice(2)} s={s} />;
   const nameOf = (id: string): string =>
     s.topology.queues.find((q) => q.id === id)?.name ?? s.topology.exchanges.find((e) => e.id === id)?.name ??
     s.clients.producers.find((p) => p.id === id)?.name ?? s.clients.consumers.find((c) => c.id === id)?.name ?? id;
@@ -633,8 +886,14 @@ function EdgeInspector({ edgeId, s }: { edgeId: string; s: Scenario }) {
         <Section title={t("insp.binding")} info="binding">
           <dl className="stats"><Stat label={t("insp.routed")} value={f.num(hits?.[b.id] ?? 0)} /></dl>
           <TextField
-            label={t("insp.routingKey")} mono value={b.routingKey} disabled={src.type === "fanout" || src.type === "headers"}
-            hint={src.type === "topic" ? t("insp.topicHint") : src.type === "fanout" || src.type === "headers" ? t("insp.keyIgnored", { type: src.type }) : undefined}
+            label={src.type === "x-consistent-hash" ? t("insp.weight") : t("insp.routingKey")} mono value={b.routingKey}
+            disabled={src.type === "fanout" || src.type === "headers" || src.type === "x-local-random"}
+            hint={
+              src.type === "topic" || (src.type === "x-delayed-message" && src.delayedType === "topic") ? t("insp.topicHint")
+              : src.type === "x-consistent-hash" ? t("insp.weightHint")
+              : src.type === "fanout" || src.type === "headers" || src.type === "x-local-random" ? t("insp.keyIgnored", { type: src.type })
+              : undefined
+            }
             onCommit={(v) => setB((e) => { e.routingKey = v; })}
           />
           {src.type === "headers" && (
@@ -706,7 +965,81 @@ function ScenarioInspector({ s }: { s: Scenario }) {
         <button type="button" className="ctl small" onClick={align}>{t("canvas.align")}</button>
       </Section>
       <p className="muted">{t("insp.nothingSelected")}</p>
+      <BrokerSettings s={s} />
     </>
+  );
+}
+
+function setBroker(fn: (e: Scenario["broker"]) => void): void {
+  update((d) => { fn(d.broker); });
+}
+
+function BrokerSettings({ s }: { s: Scenario }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const view = useSim((st) => st.snap?.broker);
+  const v = s.rabbitmqVersion;
+  const b = s.broker;
+  const sizeGate = gateReason(t, "broker.maxMessageSize", v);
+  const limitGate = gateReason(t, "broker.vhostLimits", v);
+  const eventGate = gateReason(t, "plugin.eventExchange", v);
+  const interceptGate = gateReason(t, "broker.interceptors", v);
+  const defaultSize = effectiveMaxMessageSize(v, null);
+  return (
+    <Section title={t("insp.broker")} info="broker">
+      {view && (
+        <dl className="stats">
+          <Stat label={t("insp.memoryUsed")} value={f.bytes(view.memory)} />
+          <Stat label={t("insp.diskUsed")} value={f.bytes(view.disk)} />
+        </dl>
+      )}
+      {view && view.alarms.length > 0 && <p className="note" role="status">{t("broker.alarmActive", { resources: view.alarms.map((r) => t(`broker.resource.${r}`)).join(", ") })}</p>}
+      <NumberField
+        label={t("insp.memoryLimit")} info="alarms" unit="B" min={1} nullable placeholder={t("insp.noAlarm")} value={b.memoryLimit}
+        hint={t("insp.budgetHint")} onCommit={(x) => setBroker((e) => { e.memoryLimit = x; })}
+      />
+      <NumberField
+        label={t("insp.diskLimit")} info="alarms" unit="B" min={1} nullable placeholder={t("insp.noAlarm")} value={b.diskLimit}
+        onCommit={(x) => setBroker((e) => { e.diskLimit = x; })}
+      />
+      <NumberField
+        label={t("insp.maxMessageSize")} info="maxMessageSize" unit="B" min={1} nullable disabled={sizeGate !== null}
+        placeholder={defaultSize === null ? t("insp.unlimited") : `${f.num(defaultSize / 1_048_576)} MiB`}
+        hint={sizeGate ?? t("insp.maxMessageSizeHint")} value={b.maxMessageSize} onCommit={(x) => setBroker((e) => { e.maxMessageSize = x; })}
+      />
+      <NumberField
+        label={t("insp.maxQueues")} info="vhostLimits" nullable disabled={limitGate !== null} placeholder={t("insp.unlimited")}
+        hint={limitGate ?? undefined} value={b.maxQueues} onCommit={(x) => setBroker((e) => { e.maxQueues = x; })}
+      />
+      <NumberField
+        label={t("insp.maxConnections")} info="vhostLimits" nullable disabled={limitGate !== null} placeholder={t("insp.unlimited")}
+        hint={limitGate ?? t("insp.maxConnectionsHint")} value={b.maxConnections} onCommit={(x) => setBroker((e) => { e.maxConnections = x; })}
+      />
+      <CheckField
+        label={t("insp.eventExchange")} info="eventExchange" disabled={eventGate !== null} checked={b.eventExchange}
+        hint={eventGate ?? t("insp.eventExchangeHint")} onChange={(x) => setBroker((e) => { e.eventExchange = x; })}
+      />
+      <CheckField
+        label={t("insp.interceptTimestamp")} info="interceptors" disabled={interceptGate !== null} checked={b.interceptors.timestamp}
+        hint={interceptGate ?? undefined} onChange={(x) => setBroker((e) => { e.interceptors.timestamp = x; })}
+      />
+      <CheckField
+        label={t("insp.interceptNode")} info="interceptors" disabled={interceptGate !== null} checked={b.interceptors.routingNode}
+        onChange={(x) => setBroker((e) => { e.interceptors.routingNode = x; })}
+      />
+      <CheckField
+        label={t("insp.interceptOverwrite")} disabled={interceptGate !== null} checked={b.interceptors.overwrite}
+        onChange={(x) => setBroker((e) => { e.interceptors.overwrite = x; })}
+      />
+      <SelectField
+        label={t("insp.mqttDurableQueueType")} info="mqttDurableQueueType" value={b.mqttDurableQueueType}
+        options={[
+          { value: "classic", label: "classic" },
+          { value: "quorum", label: "quorum", disabledReason: gateReason(t, "protocol.mqttQuorum", v) },
+        ]}
+        onChange={(x) => setBroker((e) => { e.mqttDurableQueueType = x; })}
+      />
+    </Section>
   );
 }
 

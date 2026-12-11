@@ -5,7 +5,7 @@
  * Nodes reference each other by stable ids, not by name, so renaming an
  * exchange or queue keeps its bindings and clients.
  */
-import type { Arguments, ExchangeType, HeaderValue, Headers } from "./model";
+import { type Arguments, CORE_EXCHANGE_TYPES, type CoreExchangeType, EXCHANGE_TYPES, type ExchangeType, type HeaderValue, type Headers } from "./model";
 import type { DeadLetterStrategy, DelayedRetryType, OverflowMode } from "./queues/queue";
 import { LATEST_VERSION, type Version, isVersion } from "./version";
 
@@ -22,7 +22,16 @@ export interface ExchangeSpec {
   internal: boolean;
   /** Id of the alternate exchange, or null. */
   alternateExchange: string | null;
+  /** Delayed-message exchange: routing type once the delay is over (x-delayed-type). */
+  delayedType: CoreExchangeType;
+  /** Consistent-hash exchange: hash this header instead of the routing key (hash-header), or null. */
+  hashHeader: string | null;
+  /** Consistent-hash exchange: hash this property instead of the routing key (hash-property), or null. */
+  hashProperty: HashProperty | null;
 }
+
+export const HASH_PROPERTIES = ["message_id", "correlation_id", "timestamp"] as const;
+export type HashProperty = (typeof HASH_PROPERTIES)[number];
 
 export const QUEUE_TYPES = ["classic", "quorum", "stream", "super-stream"] as const;
 export type QueueType = (typeof QUEUE_TYPES)[number];
@@ -73,6 +82,18 @@ export interface BindingSpec {
   arguments: Arguments;
 }
 
+/**
+ * Client protocol of a producer or consumer. Every protocol maps onto the same exchanges and
+ * queues; the profile decides addressing, acknowledgements and defaults.
+ * https://www.rabbitmq.com/docs/protocols
+ */
+export const CLIENT_PROTOCOLS = ["amqp091", "amqp10", "mqtt311", "mqtt5", "stomp", "stream"] as const;
+export type ClientProtocol = (typeof CLIENT_PROTOCOLS)[number];
+
+export function isMqtt(p: ClientProtocol): boolean {
+  return p === "mqtt311" || p === "mqtt5";
+}
+
 export const PRODUCER_PATTERNS = ["constant", "poisson", "burst", "manual"] as const;
 export type ProducerPattern = (typeof PRODUCER_PATTERNS)[number];
 
@@ -105,6 +126,9 @@ export interface ProducerSpec {
   filterValues: string[];
   /** Super streams: hash the routing key (stream clients) or use it as the binding key. */
   superStreamRouting: "hash" | "key";
+  protocol: ClientProtocol;
+  /** MQTT publish QoS: 0 at most once, 1 at least once (PUBACK = confirm). */
+  mqttQos: 0 | 1;
 }
 
 export interface ConsumerSpec {
@@ -142,13 +166,53 @@ export interface ConsumerSpec {
   trackOffsets: boolean;
   /** Consumers can start cancelled and be switched on during the run. */
   active: boolean;
+  protocol: ClientProtocol;
+  /** MQTT: the topic exchange the subscription binds to (mqtt.exchange, usually amq.topic), or null. */
+  subscribeTo: string | null;
+  /** MQTT topic filters with / levels and the wildcards + and #. */
+  topicFilters: string[];
+  /** MQTT subscription QoS: 0 (no acknowledgements) or 1 (PUBACK). */
+  mqttQos: 0 | 1;
 }
 
-export const FAILURE_ACTIONS = ["requeue", "reject-requeue", "reject"] as const;
+/**
+ * What a consumer does with a message it failed to process. AMQP 0-9-1: basic.nack with requeue,
+ * basic.reject with requeue, or basic.reject without requeue. AMQP 1.0 outcomes: released
+ * (requeue, not a failed delivery), modified with delivery-failed (requeue, counts) and
+ * rejected ("reject": dead lettering).
+ */
+export const FAILURE_ACTIONS = ["requeue", "reject-requeue", "reject", "released", "modified"] as const;
 /** "default": no x-stream-offset; the stream's x-stream-initial-offset (4.4) or next applies. */
 export const STREAM_OFFSETS = ["default", "first", "last", "next", "offset", "timestamp"] as const;
 export type StreamOffset = (typeof STREAM_OFFSETS)[number];
 export type FailureAction = (typeof FAILURE_ACTIONS)[number];
+
+/** Broker-wide settings: limits, flow control budgets, plugins and interceptors. */
+export interface BrokerSpec {
+  /** max_message_size in bytes, or null for the version's default. */
+  maxMessageSize: number | null;
+  /** vhost max-queues, or null for unlimited. */
+  maxQueues: number | null;
+  /** vhost max-connections (every producer and consumer is one connection), or null. */
+  maxConnections: number | null;
+  /** Memory budget (model) in bytes, or null for no memory alarm. */
+  memoryLimit: number | null;
+  /** Disk budget (model) in bytes, or null for no disk alarm. */
+  diskLimit: number | null;
+  /** Event exchange plugin enabled. */
+  eventExchange: boolean;
+  /** Incoming message interceptors (4.2+). */
+  interceptors: { timestamp: boolean; routingNode: boolean; overwrite: boolean };
+  /** mqtt.durable_queue_type: queue type of QoS 1 subscriptions (quorum from 3.10). */
+  mqttDurableQueueType: "classic" | "quorum";
+}
+
+export function defaultBroker(): BrokerSpec {
+  return {
+    maxMessageSize: null, maxQueues: null, maxConnections: null, memoryLimit: null, diskLimit: null, eventExchange: false,
+    interceptors: { timestamp: false, routingNode: false, overwrite: false }, mqttDurableQueueType: "classic",
+  };
+}
 
 export interface Point {
   x: number;
@@ -171,6 +235,50 @@ export interface Scenario {
     consumers: ConsumerSpec[];
   };
   layout: Record<string, Point>;
+  broker: BrokerSpec;
+  links: LinkSpec[];
+}
+
+/**
+ * Links that move messages inside the simulated broker:
+ * - shovel: consumes from a queue and republishes to an exchange or a queue
+ *   https://www.rabbitmq.com/docs/shovel
+ * - federation-exchange: copies what the upstream exchange routes to the downstream exchange
+ *   https://www.rabbitmq.com/docs/federated-exchanges
+ * - federation-queue: moves messages from the upstream queue while the downstream queue has consumers
+ *   https://www.rabbitmq.com/docs/federated-queues
+ * In RabbitMQ these usually connect two brokers; the model keeps both ends in one vhost.
+ */
+export const LINK_KINDS = ["shovel", "federation-exchange", "federation-queue"] as const;
+export type LinkKind = (typeof LINK_KINDS)[number];
+export const SHOVEL_ACK_MODES = ["on-confirm", "on-publish", "no-ack"] as const;
+export type ShovelAckMode = (typeof SHOVEL_ACK_MODES)[number];
+
+export interface LinkSpec {
+  id: string;
+  kind: LinkKind;
+  name: string;
+  /** Shovel and queue federation: a queue id; exchange federation: the upstream exchange id. */
+  source: string;
+  /** Shovel: exchange or queue id; federation: the downstream exchange or queue id. */
+  destination: string;
+  /** Shovel: routing key to publish with; null keeps the original key. */
+  routingKey: string | null;
+  ackMode: ShovelAckMode;
+  prefetch: number;
+  /** Shovel: stop after this many messages; null never stops. */
+  deleteAfter: number | null;
+  /** Exchange federation: how often a message may cross federation links. */
+  maxHops: number;
+  /** Time one transfer takes (network and republish), in ms. */
+  latencyMs: number;
+}
+
+export function defaultLink(id: string, kind: LinkKind, source: string, destination: string): LinkSpec {
+  return {
+    id, kind, name: id, source, destination, routingKey: null, ackMode: "on-confirm", prefetch: 1000,
+    deleteAfter: null, maxHops: 1, latencyMs: 20,
+  };
 }
 
 export type NodeKind = "producer" | "exchange" | "queue" | "consumer";
@@ -185,6 +293,8 @@ export function emptyScenario(version: Version = LATEST_VERSION): Scenario {
     topology: { exchanges: [], queues: [], bindings: [] },
     clients: { producers: [], consumers: [] },
     layout: {},
+    broker: defaultBroker(),
+    links: [],
   };
 }
 
@@ -197,7 +307,7 @@ export function nodeKind(s: Scenario, id: string): NodeKind | null {
 }
 
 export function defaultExchange(id: string, name: string): ExchangeSpec {
-  return { id, name, type: "direct", durable: true, internal: false, alternateExchange: null };
+  return { id, name, type: "direct", durable: true, internal: false, alternateExchange: null, delayedType: "direct", hashHeader: null, hashProperty: null };
 }
 
 export function defaultQueue(id: string, name: string): QueueSpec {
@@ -213,7 +323,7 @@ export function defaultProducer(id: string, name: string): ProducerSpec {
   return {
     id, name, exchange: null, routingKeys: [""], pattern: "constant", rate: 1, burstSize: 10, burstIntervalMs: 5000,
     limit: null, bodySize: 1024, persistent: true, priority: null, expiration: null, headers: {}, mandatory: false, confirms: true, delayMs: null,
-    filterValues: [], superStreamRouting: "hash",
+    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1,
   };
 }
 
@@ -222,6 +332,7 @@ export function defaultConsumer(id: string, name: string): ConsumerSpec {
     id, name, queue: null, prefetch: 10, autoAck: false, processingMs: 500, processing: "fixed",
     failureRate: 0, onFailure: "requeue", priority: 0, active: true,
     offset: "default", offsetValue: 0, filters: [], matchUnfiltered: false, group: null, singleActive: false, trackOffsets: false,
+    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1,
   };
 }
 
@@ -279,9 +390,17 @@ export function isSuperStream(s: Scenario, id: string): boolean {
 
 /** Exchange declaration arguments as RabbitMQ sees them. */
 export function exchangeArguments(s: Scenario, x: ExchangeSpec): Arguments {
-  if (x.alternateExchange === null) return {};
-  const ae = exchangeName(s, x.alternateExchange);
-  return ae === null ? {} : { "alternate-exchange": ae };
+  const args: Arguments = {};
+  if (x.alternateExchange !== null) {
+    const ae = exchangeName(s, x.alternateExchange);
+    if (ae !== null) args["alternate-exchange"] = ae;
+  }
+  if (x.type === "x-delayed-message") args["x-delayed-type"] = x.delayedType;
+  if (x.type === "x-consistent-hash") {
+    if (x.hashHeader !== null && x.hashHeader !== "") args["hash-header"] = x.hashHeader;
+    else if (x.hashProperty !== null) args["hash-property"] = x.hashProperty;
+  }
+  return args;
 }
 
 // ---------------------------------------------------------------- validation
@@ -330,7 +449,6 @@ function oneOf<T extends string>(v: unknown, options: readonly T[], d: T): T {
   return options.find((o) => o === v) ?? d;
 }
 
-const EXCHANGE_TYPES = ["direct", "fanout", "topic", "headers"] as const;
 const OVERFLOW_MODES = ["drop-head", "reject-publish", "reject-publish-dlx"] as const;
 const RETRY_TYPES = ["all", "failed", "returned"] as const;
 
@@ -368,6 +486,8 @@ export function parseScenario(input: unknown): ParseResult {
     exchanges.push({
       id, name: str(o, "name", ""), type: oneOf(o["type"], EXCHANGE_TYPES, "direct"),
       durable: bool(o, "durable", true), internal: bool(o, "internal", false), alternateExchange: strOrNull(o, "alternateExchange"),
+      delayedType: oneOf(o["delayedType"], CORE_EXCHANGE_TYPES, "direct"), hashHeader: strOrNull(o, "hashHeader"),
+      hashProperty: o["hashProperty"] === null ? null : (HASH_PROPERTIES.find((h) => h === o["hashProperty"]) ?? null),
     });
   }
   const queues: QueueSpec[] = [];
@@ -402,6 +522,7 @@ export function parseScenario(input: unknown): ParseResult {
       priority: intOrNull(o, "priority"), expiration: intOrNull(o, "expiration"), headers: headersOf(o["headers"]),
       mandatory: bool(o, "mandatory", false), confirms: bool(o, "confirms", true), delayMs: intOrNull(o, "delayMs"),
       filterValues: stringsOf(o["filterValues"], []), superStreamRouting: o["superStreamRouting"] === "key" ? "key" : "hash",
+      protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
     });
   }
   const consumers: ConsumerSpec[] = [];
@@ -417,6 +538,8 @@ export function parseScenario(input: unknown): ParseResult {
       offset: oneOf(o["offset"], STREAM_OFFSETS, "default"), offsetValue: Math.trunc(num(o, "offsetValue", 0, 0)),
       filters: stringsOf(o["filters"], []), matchUnfiltered: bool(o, "matchUnfiltered", false), group: strOrNull(o, "group"),
       singleActive: bool(o, "singleActive", false), trackOffsets: bool(o, "trackOffsets", false),
+      protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), subscribeTo: strOrNull(o, "subscribeTo"),
+      topicFilters: stringsOf(o["topicFilters"], ["#"]), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
     });
   }
 
@@ -427,7 +550,10 @@ export function parseScenario(input: unknown): ParseResult {
   for (const q of queues) q.deadLetterExchange = exOrDefault(q.deadLetterExchange);
   const superIds = new Set(queues.filter((q) => q.type === "super-stream").map((q) => q.id));
   for (const p of producers) p.exchange = p.exchange !== null && superIds.has(p.exchange) ? p.exchange : exOrDefault(p.exchange);
-  for (const c of consumers) if (c.queue !== null && !qIds.has(c.queue)) c.queue = null;
+  for (const c of consumers) {
+    if (c.queue !== null && !qIds.has(c.queue)) c.queue = null;
+    if (c.subscribeTo !== null && !exIds.has(c.subscribeTo)) c.subscribeTo = null;
+  }
 
   const bindings: BindingSpec[] = [];
   for (const o of list(topo["bindings"])) {
@@ -457,6 +583,41 @@ export function parseScenario(input: unknown): ParseResult {
       topology: { exchanges, queues, bindings },
       clients: { producers, consumers },
       layout,
+      broker: brokerOf(input["broker"]),
+      links: linksOf(input["links"], new Set(exchanges.map((x) => x.id)), new Set(queues.map((q) => q.id))),
     },
+  };
+}
+
+function linksOf(v: unknown, exIds: ReadonlySet<string>, qIds: ReadonlySet<string>): LinkSpec[] {
+  if (!Array.isArray(v)) return [];
+  const out: LinkSpec[] = [];
+  for (const o of v) {
+    if (!isObj(o) || typeof o["id"] !== "string") continue;
+    const kind = oneOf(o["kind"], LINK_KINDS, "shovel");
+    const source = str(o, "source", "");
+    const destination = str(o, "destination", "");
+    const srcOk = kind === "federation-exchange" ? exIds.has(source) : qIds.has(source);
+    const dstOk = kind === "federation-exchange" ? exIds.has(destination) : kind === "federation-queue" ? qIds.has(destination) : exIds.has(destination) || qIds.has(destination);
+    if (!srcOk || !dstOk) continue;
+    const d = defaultLink(o["id"], kind, source, destination);
+    out.push({
+      ...d, name: str(o, "name", d.name), routingKey: strOrNull(o, "routingKey"), ackMode: oneOf(o["ackMode"], SHOVEL_ACK_MODES, "on-confirm"),
+      prefetch: Math.trunc(num(o, "prefetch", d.prefetch, 1, 65535)), deleteAfter: intOrNull(o, "deleteAfter", 1),
+      maxHops: Math.trunc(num(o, "maxHops", 1, 1, 100)), latencyMs: Math.trunc(num(o, "latencyMs", d.latencyMs, 0, 60000)),
+    });
+  }
+  return out;
+}
+
+function brokerOf(v: unknown): BrokerSpec {
+  const d = defaultBroker();
+  if (!isObj(v)) return d;
+  const i = isObj(v["interceptors"]) ? v["interceptors"] : {};
+  return {
+    maxMessageSize: intOrNull(v, "maxMessageSize", 1), maxQueues: intOrNull(v, "maxQueues"), maxConnections: intOrNull(v, "maxConnections"),
+    memoryLimit: intOrNull(v, "memoryLimit", 1), diskLimit: intOrNull(v, "diskLimit", 1), eventExchange: bool(v, "eventExchange", false),
+    interceptors: { timestamp: bool(i, "timestamp", false), routingNode: bool(i, "routingNode", false), overwrite: bool(i, "overwrite", false) },
+    mqttDurableQueueType: v["mqttDurableQueueType"] === "quorum" ? "quorum" : "classic",
   };
 }

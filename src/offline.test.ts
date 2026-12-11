@@ -19,8 +19,8 @@ function sourceFiles(dir: string): string[] {
 
 const FILES = [...sourceFiles(join(ROOT, "src")), join(ROOT, "index.html")];
 
-/** Hosts that may appear: links the user opens on purpose, and the SVG namespace. */
-const ALLOWED_HOSTS = new Set(["www.rabbitmq.com", "www.w3.org"]);
+/** Hosts that may appear: documentation links (opened on purpose, or in comments) and the SVG namespace. */
+const ALLOWED_HOSTS = new Set(["www.rabbitmq.com", "github.com", "www.w3.org"]);
 
 describe("air-gapped runtime", () => {
   it("uses no network APIs", () => {

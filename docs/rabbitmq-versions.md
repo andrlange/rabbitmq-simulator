@@ -200,6 +200,32 @@ hints next to the options.
   count, like the stream clients; key routing uses the routing key as the binding key.
 - Sub-entry batching and compression are not simulated (they change throughput only).
 
+### Protocols and plugins (M4)
+- Protocols are client profiles on producers and consumers, not real wire protocols. MQTT topics
+  swap `/` and `.` and turn `+` into `*`; each MQTT subscriber gets a queue
+  `mqtt-subscription-<client>qos<n>` bound to a topic exchange (QoS 1: durable, classic or quorum per
+  `mqtt.durable_queue_type`; QoS 0: auto-delete). MQTT subscribers always acknowledge (no nack in MQTT).
+  QoS 2 is not offered (RabbitMQ downgrades it to 1). AMQP 1.0 (core from 4.0) settles failures as
+  released (no delivery count), modified with delivery-failed (counts) or rejected (dead letter); it
+  has no mandatory flag, so unroutable messages are released. STOMP behaves like AMQP 0-9-1; the
+  inspector shows the matching destination. Stream protocol clients need a stream (3.9+), always
+  confirm and are never auto-ack.
+- Consistent hash exchange: a hash ring with `weight` points per binding (weight = binding key),
+  hashing the routing key, a header (`hash-header`) or a property (`hash-property`). The simulator
+  uses its own murmur3 ring, so the queue chosen for a key may differ from RabbitMQ; the stickiness
+  and weight ratios match.
+- Delayed message exchange (community plugin, archived with 4.3): messages wait for `x-delay` ms in
+  the exchange, are confirmed at once and cannot be returned (mandatory has no effect).
+- Alarms: memory = bytes of ready, unacknowledged and delayed messages; disk = persistent bytes in
+  durable queues and streams. These are model values; a real node also counts connections, indexes
+  and the runtime. While an alarm is active, publishers are blocked; consumers continue.
+- Shovels and federation are modelled inside one vhost. A transfer takes `latencyMs`; on-confirm and
+  on-publish both acknowledge right after the republish because confirms are synchronous in the
+  model. Exchange federation binds an internal queue to the upstream exchange with the downstream
+  exchange's bindings (nothing is federated without them) and adds `x-received-from`; `max-hops`
+  stops a message that already crossed that many links. A federated queue fetches only while it has
+  active consumers.
+
 ## Sources
 - https://www.rabbitmq.com/release-information
 - https://www.rabbitmq.com/blog/2026/10/20/rabbitmq-4.4-release

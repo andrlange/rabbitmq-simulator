@@ -53,6 +53,7 @@ for img in "$NODE_IMAGE" "$RUNTIME_IMAGE"; do
   docker tag "$repo@${img##*@}" "${img%@*}"
 done
 docker save -o "$OUT/images/base-images.tar" "${NODE_IMAGE%@*}" "${RUNTIME_IMAGE%@*}"
+chmod 644 "$OUT/images/base-images.tar"
 
 echo "5/6 application image rabbitmq-simulator:$VERSION ($PLATFORM)"
 docker buildx build --platform "$PLATFORM" \

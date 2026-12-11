@@ -3,7 +3,7 @@
  * right, everything else ranked by the longest path through the message flow.
  * Back edges (dead-letter loops, retry cycles) are ignored for ranking.
  */
-import { DEFAULT_EXCHANGE_ID, type NodeKind, type Point, type Scenario, nodeKind } from "./scenario";
+import { DEFAULT_EXCHANGE_ID, type NodeKind, type Point, type Scenario, nodeKind, isMqtt } from "./scenario";
 
 export const LAYOUT = { colGap: 300, rowGap: 130, gap: 36, x0: 40, y0: 40 } as const;
 
@@ -33,7 +33,11 @@ export function flowEdges(s: Scenario): Array<[string, string]> {
       if (t !== undefined) out.push([q.id, t]);
     }
   }
-  for (const c of s.clients.consumers) if (c.queue !== null) out.push([c.queue, c.id]);
+  for (const c of s.clients.consumers) {
+    const from = isMqtt(c.protocol) ? c.subscribeTo : c.queue;
+    if (from !== null) out.push([from, c.id]);
+  }
+  for (const l of s.links) out.push([l.source, l.destination]);
   const seen = new Set<string>();
   return out.filter(([a, b]) => {
     const k = `${a}\u0000${b}`;

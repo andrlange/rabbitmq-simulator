@@ -3,6 +3,81 @@ import type { LearnChapter } from "./types";
 /** Dutch learning path: mirrors the structure of en.ts. */
 export const NL: LearnChapter[] = [
   {
+    id: "intro",
+    part: "basics",
+    title: "Wat is RabbitMQ?",
+    lead: "Een korte oriëntatie: wat RabbitMQ is, welke problemen het oplost en wanneer een ander hulpmiddel beter past.",
+    minutes: 4,
+    sections: [
+      {
+        id: "what",
+        title: "Een message broker",
+        points: [
+          "RabbitMQ is een open-source message broker.",
+          "Applicaties geven hem messages; hij routeert, bewaart en levert ze af.",
+          "Hij spreekt meerdere protocollen en draait als losse node of als cluster.",
+        ],
+        blocks: [
+          { kind: "p", text: "RabbitMQ is een **message broker**: een server die messages van de ene applicatie aanneemt en ze aan andere aflevert. Hij verscheen in 2007, is geschreven in Erlang en is open source onder de Mozilla Public License 2.0. Tegenwoordig onderhoudt een team bij Broadcom hem samen met de community." },
+          { kind: "p", text: "Clients verbinden via **AMQP 0-9-1**, het oorspronkelijke protocol, en sinds 4.0 ook via **AMQP 1.0**. Plugins voegen **MQTT** voor apparaten en **STOMP** voor eenvoudige tekstclients toe, en het **stream-protocol** geeft snelle toegang tot streams. Er zijn clientbibliotheken voor vrijwel elke programmeertaal." },
+        ],
+      },
+      {
+        id: "why",
+        title: "Waarom een broker ertussen",
+        points: [
+          "Afzenders en ontvangers hoeven elkaar niet meer te kennen of op elkaar te wachten.",
+          "Queues vangen piekbelasting op; consumers werken in hun eigen tempo.",
+          "Acknowledgements en confirms maken overdrachten betrouwbaar.",
+        ],
+        blocks: [
+          { kind: "p", text: "Zonder broker moet een webshop die een bestelling plaatst rechtstreeks facturatie, verzending en e-mail aanroepen, en dat mislukt als een van die diensten uitvalt of traag is. Met een broker publiceert de shop één message, **order.created**, en gaat verder. Elke dienst haalt zijn kopie op zodra hij er klaar voor is." },
+          { kind: "list", items: [
+            "**Ontkoppeling:** diensten kunnen worden toegevoegd, vervangen of herstart zonder de afzender aan te passen.",
+            "**Buffering:** een golf messages wacht in een queue in plaats van de ontvangers te overbelasten.",
+            "**Werkverdeling:** meerdere consumers delen één queue en schalen samen op.",
+            "**Betrouwbare overdracht:** een message verlaat de broker pas als een consumer hem heeft bevestigd.",
+          ] },
+          { kind: "demo", demo: "pub-sub", text: "Eén message, meerdere diensten: elke abonnee krijgt een eigen kopie." },
+        ],
+      },
+      {
+        id: "models",
+        title: "Queues en streams",
+        points: [
+          "Een queue geeft elke message aan één consumer en vergeet hem daarna.",
+          "Een stream houdt een append-only log bij die elke consumer kan lezen en opnieuw afspelen.",
+          "De rest van dit leerpad behandelt beide, stap voor stap.",
+        ],
+        blocks: [
+          { kind: "p", text: "RabbitMQ biedt twee manieren om messages te bewaren. Een **queue** werkt als een takenlijst: een consumer pakt een message, bevestigt hem en weg is hij. Classic queues staan op één node; **quorum queues** repliceren naar meerdere nodes en zijn de veilige standaard voor belangrijke gegevens. Een **stream** werkt als een logboek: messages blijven staan tot een retentielimiet ze verwijdert, en elke consumer leest vanaf zijn eigen positie." },
+          { kind: "diagram", diagram: "stream", caption: "Een stream: één log, meerdere lezers op hun eigen positie.", text: "Een producer voegt messages toe aan de stream. Twee consumers lezen onafhankelijk dezelfde log: de een vanaf de eerste offset, de ander alleen nieuwe messages." },
+        ],
+      },
+      {
+        id: "limits",
+        title: "Wanneer iets anders beter past",
+        points: [
+          "Een broker verplaatst messages; hij is geen database.",
+          "Grote bestanden horen in opslag; stuur in plaats daarvan een verwijzing.",
+          "Voor analyses over een lange geschiedenis helpt een stream of een logplatform.",
+        ],
+        blocks: [
+          { kind: "p", text: "Queues zijn gemaakt om kort te blijven. Als je gegevens wilt doorzoeken, bijwerken of maandenlang bewaren, gebruik dan een database. Messages horen klein te zijn: vanaf 4.0 is de standaardlimiet 16 MiB, en grote payloads vertragen alles. Zet het bestand in object storage en stuur het adres." },
+          { kind: "box", box: "keep", title: "Onthoud", body: ["Een gezonde queue is kort. Een groeiende queue betekent dat de consumers het niet bijhouden, en dat is een alert waard."] },
+        ],
+      },
+      {
+        id: "check",
+        title: "Test jezelf",
+        points: ["Wat is het verschil tussen een queue en een stream?"],
+        blocks: [
+          { kind: "quiz", question: "Drie diensten hebben elk order-event nodig, en een nieuwe rapportagedienst moet later ook alle eerdere events lezen. Wat past het best?", options: ["Eén classic queue waaruit alle vier de diensten consumeren.", "Een stream: elke dienst leest dezelfde log op zijn eigen positie, en nieuwe lezers kunnen bij het begin starten.", "Elk event drie keer vanuit de shop versturen."], answer: 1, why: "Consumers van één queue concurreren om messages, dus elk event bereikt maar één van hen. Een stream bewaart de events en laat elke lezer, ook latere, beginnen waar hij wil." },
+        ],
+      },
+    ],
+  },
+  {
     id: "basics",
     part: "basics",
     title: "Hoe een message reist",

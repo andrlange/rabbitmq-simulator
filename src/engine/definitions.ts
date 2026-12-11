@@ -3,13 +3,16 @@
  * https://www.rabbitmq.com/docs/definitions
  */
 import { autoLayout } from "./layout";
-import type { Arguments, ExchangeType } from "./model";
+import { type Arguments, EXCHANGE_TYPES, type ExchangeType, isCoreExchangeType } from "./model";
 import {
   DEFAULT_EXCHANGE_ID,
   type ExchangeSpec,
+  type LinkSpec,
   type QueueSpec,
+  SHOVEL_ACK_MODES,
   type Scenario,
   defaultExchange,
+  defaultLink,
   defaultQueue,
   emptyScenario,
   exchangeArguments,
@@ -45,10 +48,53 @@ function superStreamDefinitions(s: Scenario): { queues: Obj[]; exchanges: Obj[];
   return out;
 }
 
+/**
+ * Shovels become "shovel" parameters; federation becomes an upstream parameter plus a policy
+ * that applies it to the downstream exchange or queue. Both ends point at the same broker
+ * (amqp://), as in the simulator.
+ * https://www.rabbitmq.com/docs/shovel-dynamic
+ * https://www.rabbitmq.com/docs/federation-reference
+ */
+function linkDefinitions(s: Scenario): { parameters: Obj[]; policies: Obj[] } {
+  const nameOf = (id: string): string | undefined => s.topology.queues.find((q) => q.id === id)?.name ?? s.topology.exchanges.find((x) => x.id === id)?.name;
+  const parameters: Obj[] = [];
+  const policies: Obj[] = [];
+  for (const l of s.links) {
+    const src = nameOf(l.source);
+    const dst = nameOf(l.destination);
+    if (src === undefined || dst === undefined) continue;
+    if (l.kind === "shovel") {
+      const toQueue = s.topology.queues.some((q) => q.id === l.destination);
+      parameters.push({
+        vhost: VHOST, component: "shovel", name: l.name,
+        value: {
+          "src-protocol": "amqp091", "src-uri": "amqp://", "src-queue": src, "src-prefetch-count": l.prefetch,
+          "src-delete-after": l.deleteAfter ?? "never",
+          "dest-protocol": "amqp091", "dest-uri": "amqp://",
+          ...(toQueue ? { "dest-queue": dst } : { "dest-exchange": dst, ...(l.routingKey !== null ? { "dest-exchange-key": l.routingKey } : {}) }),
+          "ack-mode": l.ackMode, "reconnect-delay": 5,
+        },
+      });
+    } else {
+      const queue = l.kind === "federation-queue";
+      parameters.push({
+        vhost: VHOST, component: "federation-upstream", name: l.name,
+        value: { uri: "amqp://", "prefetch-count": l.prefetch, ...(queue ? { queue: src } : { exchange: src, "max-hops": l.maxHops }) },
+      });
+      policies.push({
+        vhost: VHOST, name: `federate-${l.name}`, pattern: `^${dst.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "apply-to": queue ? "queues" : "exchanges",
+        definition: { "federation-upstream": l.name }, priority: 0,
+      });
+    }
+  }
+  return { parameters, policies };
+}
+
 export function toDefinitions(s: Scenario): Record<string, unknown> {
   const exName = new Map(s.topology.exchanges.map((x) => [x.id, x.name]));
   const qName = new Map(s.topology.queues.filter((q) => q.type !== "super-stream").map((q) => [q.id, q.name]));
   const supers = superStreamDefinitions(s);
+  const links = linkDefinitions(s);
   return {
     rabbit_version: `${s.rabbitmqVersion}.0`,
     rabbitmq_version: `${s.rabbitmqVersion}.0`,
@@ -57,9 +103,9 @@ export function toDefinitions(s: Scenario): Record<string, unknown> {
     users: [],
     permissions: [],
     topic_permissions: [],
-    parameters: [],
+    parameters: links.parameters,
     global_parameters: [],
-    policies: [],
+    policies: links.policies,
     queues: [
       ...s.topology.queues.filter((q) => q.name !== "" && q.type !== "super-stream").map((q) => ({
         name: q.name, vhost: VHOST, durable: q.durable, auto_delete: false, arguments: queueArguments(s, q),
@@ -97,9 +143,10 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const objs = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 const str = (o: Obj, k: string): string => (typeof o[k] === "string" ? o[k] : "");
-const EXCHANGE_TYPES: readonly ExchangeType[] = ["direct", "fanout", "topic", "headers"];
 const PREDECLARED: Record<string, ExchangeType> = {
   "amq.direct": "direct", "amq.fanout": "fanout", "amq.topic": "topic", "amq.headers": "headers", "amq.match": "headers",
+  // Event exchange plugin: a binding to it means the plugin is enabled.
+  "amq.rabbitmq.event": "topic",
 };
 
 function args(o: Obj): Arguments {
@@ -187,11 +234,19 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
   for (const o of bindings) {
     const src = str(o, "source");
     const t = PREDECLARED[src];
-    if (str(o, "vhost") === vhost && t !== undefined && !exId.has(src)) addExchange(src, t, null);
+    if (str(o, "vhost") === vhost && t !== undefined && !exId.has(src)) {
+      addExchange(src, t, null);
+      if (src === "amq.rabbitmq.event") s.broker.eventExchange = true;
+    }
   }
   for (const x of s.topology.exchanges) {
-    const ae = exArgs.get(x.id)?.["alternate-exchange"];
+    const a = exArgs.get(x.id) ?? {};
+    const ae = a["alternate-exchange"];
     if (typeof ae === "string") x.alternateExchange = exId.get(ae) ?? null;
+    if (isCoreExchangeType(a["x-delayed-type"])) x.delayedType = a["x-delayed-type"];
+    if (typeof a["hash-header"] === "string") x.hashHeader = a["hash-header"];
+    const hp = a["hash-property"];
+    if (hp === "message_id" || hp === "correlation_id" || hp === "timestamp") x.hashProperty = hp;
   }
 
 
@@ -262,6 +317,51 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
     s.topology.bindings.push({ id: id("b"), source, destination, routingKey: str(o, "routing_key"), arguments: args(o) });
   }
 
+  importLinks(input, vhost, s, exId, qId);
   s.layout = autoLayout(s);
   return { scenario: s, vhost, skipped };
+}
+
+const posInt = (v: unknown, d: number): number => (typeof v === "number" && Number.isInteger(v) && v > 0 ? v : d);
+
+/** Reads shovels and federation upstreams (applied by policies with an exact-name pattern). */
+function importLinks(input: Obj, vhost: string, s: Scenario, exId: ReadonlyMap<string, string>, qId: ReadonlyMap<string, string>): void {
+  const params = objs(input["parameters"]).filter((p) => str(p, "vhost") === vhost);
+  let n = 0;
+  const nextLink = (): string => `l${++n}`;
+  for (const p of params) {
+    const v = isObj(p["value"]) ? p["value"] : {};
+    if (str(p, "component") !== "shovel") continue;
+    const source = qId.get(str(v, "src-queue"));
+    const destination = qId.get(str(v, "dest-queue")) ?? exId.get(str(v, "dest-exchange"));
+    if (source === undefined || destination === undefined) continue;
+    const l: LinkSpec = defaultLink(nextLink(), "shovel", source, destination);
+    l.name = str(p, "name") || l.id;
+    l.routingKey = typeof v["dest-exchange-key"] === "string" ? v["dest-exchange-key"] : null;
+    const ack = SHOVEL_ACK_MODES.find((m) => m === v["ack-mode"]);
+    if (ack) l.ackMode = ack;
+    l.prefetch = posInt(v["src-prefetch-count"], l.prefetch);
+    l.deleteAfter = typeof v["src-delete-after"] === "number" ? posInt(v["src-delete-after"], 1) : null;
+    s.links.push(l);
+  }
+  const upstreams = new Map(params.filter((p) => str(p, "component") === "federation-upstream").map((p) => [str(p, "name"), isObj(p["value"]) ? p["value"] : {}]));
+  for (const pol of objs(input["policies"]).filter((p) => str(p, "vhost") === vhost)) {
+    const def = isObj(pol["definition"]) ? pol["definition"] : {};
+    const upName = str(def, "federation-upstream");
+    const up = upstreams.get(upName);
+    const m = /^\^(.+)\$$/.exec(str(pol, "pattern"));
+    if (!up || !m?.[1]) continue;
+    const target = m[1].replace(/\\(.)/g, "$1");
+    const queues = str(pol, "apply-to") === "queues";
+    const destination = queues ? qId.get(target) : exId.get(target);
+    // An upstream without an explicit name uses the same name as the downstream object.
+    const srcName = str(up, queues ? "queue" : "exchange") || target;
+    const source = queues ? qId.get(srcName) : exId.get(srcName);
+    if (source === undefined || destination === undefined || source === destination) continue;
+    const l = defaultLink(nextLink(), queues ? "federation-queue" : "federation-exchange", source, destination);
+    l.name = upName;
+    l.prefetch = posInt(up["prefetch-count"], l.prefetch);
+    l.maxHops = posInt(up["max-hops"], 1);
+    s.links.push(l);
+  }
 }

@@ -6,24 +6,27 @@ import {
   type ConsumerSpec,
   DEFAULT_EXCHANGE_ID,
   type ExchangeSpec,
+  type LinkKind,
+  type LinkSpec,
   type ProducerSpec,
   type QueueSpec,
   type Scenario,
   defaultConsumer,
   defaultExchange,
+  defaultLink,
   defaultProducer,
   defaultQueue,
   emptyScenario,
 } from "./scenario";
 import type { Version } from "./version";
 
-const PREFIX = { exchange: "x", queue: "q", binding: "b", producer: "p", consumer: "c" } as const;
+const PREFIX = { exchange: "x", queue: "q", binding: "b", producer: "p", consumer: "c", link: "l" } as const;
 
 /** First unused id with the given prefix, e.g. "q3". */
 export function nextId(s: Scenario, kind: keyof typeof PREFIX): string {
   const used = new Set<string>([
     ...s.topology.exchanges.map((x) => x.id), ...s.topology.queues.map((x) => x.id), ...s.topology.bindings.map((x) => x.id),
-    ...s.clients.producers.map((x) => x.id), ...s.clients.consumers.map((x) => x.id),
+    ...s.clients.producers.map((x) => x.id), ...s.clients.consumers.map((x) => x.id), ...s.links.map((x) => x.id),
   ]);
   for (let i = 1; ; i++) {
     const id = `${PREFIX[kind]}${i}`;
@@ -74,6 +77,12 @@ export class ScenarioBuilder {
   consumer(name: string, queue: string | null, opts: Partial<Omit<ConsumerSpec, "id" | "name" | "queue">> = {}): string {
     const id = nextId(this.s, "consumer");
     this.s.clients.consumers.push({ ...defaultConsumer(id, name), queue, ...opts });
+    return id;
+  }
+
+  link(kind: LinkKind, source: string, destination: string, opts: Partial<Omit<LinkSpec, "id" | "kind" | "source" | "destination">> = {}): string {
+    const id = nextId(this.s, "link");
+    this.s.links.push({ ...defaultLink(id, kind, source, destination), ...opts });
     return id;
   }
 

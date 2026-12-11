@@ -3,6 +3,81 @@ import type { LearnChapter } from "./types";
 /** Deutscher Lernpfad: spiegelt die Struktur von EN. */
 export const DE: LearnChapter[] = [
   {
+    id: "intro",
+    part: "basics",
+    title: "Was ist RabbitMQ?",
+    lead: "Eine kurze Orientierung: was RabbitMQ ist, welche Probleme es löst und wann ein anderes Werkzeug besser passt.",
+    minutes: 4,
+    sections: [
+      {
+        id: "what",
+        title: "Ein Message Broker",
+        points: [
+          "RabbitMQ ist ein Open-Source-Message-Broker.",
+          "Anwendungen übergeben ihm Nachrichten; er routet, speichert und stellt sie zu.",
+          "Er spricht mehrere Protokolle und läuft als einzelner Node oder als Cluster.",
+        ],
+        blocks: [
+          { kind: "p", text: "RabbitMQ ist ein **Message Broker**: ein Server, der Nachrichten von einigen Anwendungen annimmt und sie an andere zustellt. Er erschien 2007, ist in Erlang geschrieben und steht als Open Source unter der Mozilla Public License 2.0. Heute pflegt ihn ein Team bei Broadcom gemeinsam mit der Community." },
+          { kind: "p", text: "Clients verbinden sich über **AMQP 0-9-1**, sein ursprüngliches Protokoll, und seit 4.0 auch über **AMQP 1.0**. Plugins ergänzen **MQTT** für Geräte und **STOMP** für einfache Text-Clients, und das **Stream-Protokoll** bietet schnellen Zugriff auf Streams. Client-Bibliotheken gibt es für praktisch jede Sprache." },
+        ],
+      },
+      {
+        id: "why",
+        title: "Warum ein Broker dazwischen",
+        points: [
+          "Sender und Empfänger müssen einander nicht mehr kennen und nicht aufeinander warten.",
+          "Queues fangen Lastspitzen ab; Consumer arbeiten in ihrem eigenen Tempo.",
+          "Bestätigungen und Confirms machen Übergaben zuverlässig.",
+        ],
+        blocks: [
+          { kind: "p", text: "Ohne Broker muss ein Webshop, der eine Bestellung anlegt, Abrechnung, Versand und E-Mail direkt aufrufen, und er scheitert, wenn einer davon ausgefallen oder langsam ist. Mit einem Broker veröffentlicht er eine Nachricht, **order.created**, und macht weiter. Jeder Dienst holt seine Kopie ab, sobald er bereit ist." },
+          { kind: "list", items: [
+            "**Entkopplung:** Dienste lassen sich hinzufügen, ersetzen oder neu starten, ohne den Sender anzufassen.",
+            "**Pufferung:** Ein Schwall von Nachrichten wartet in einer Queue, statt die Empfänger zu überlasten.",
+            "**Arbeitsverteilung:** Mehrere Consumer teilen sich eine Queue und skalieren gemeinsam.",
+            "**Zuverlässige Übergabe:** Eine Nachricht verlässt den Broker erst, wenn ein Consumer sie bestätigt hat.",
+          ] },
+          { kind: "demo", demo: "pub-sub", text: "Eine Nachricht, mehrere Dienste: Jeder Subscriber bekommt seine eigene Kopie." },
+        ],
+      },
+      {
+        id: "models",
+        title: "Queues und Streams",
+        points: [
+          "Eine Queue übergibt jede Nachricht an einen Consumer und vergisst sie dann.",
+          "Ein Stream führt ein Append-only-Log, das jeder Consumer lesen und erneut abspielen kann.",
+          "Der Rest dieses Lernpfads behandelt beides, Schritt für Schritt.",
+        ],
+        blocks: [
+          { kind: "p", text: "RabbitMQ bietet zwei Arten, Nachrichten aufzubewahren. Eine **Queue** funktioniert wie eine To-do-Liste: Ein Consumer nimmt eine Nachricht, bestätigt sie, und sie ist weg. Classic Queues liegen auf einem Node; **Quorum Queues** replizieren auf mehrere Nodes und sind die sichere Wahl für wichtige Daten. Ein **Stream** funktioniert wie ein Logbuch: Nachrichten bleiben, bis ein Retention-Limit sie entfernt, und jeder Consumer liest ab seiner eigenen Position." },
+          { kind: "diagram", diagram: "stream", caption: "Ein Stream: ein Log, mehrere Leser an ihrer eigenen Position.", text: "Ein Producer hängt Nachrichten an den Stream an. Zwei Consumer lesen dasselbe Log unabhängig voneinander: einer ab dem ersten Offset, einer nur neue Nachrichten." },
+        ],
+      },
+      {
+        id: "limits",
+        title: "Wenn etwas anderes besser passt",
+        points: [
+          "Ein Broker bewegt Nachrichten; er ist keine Datenbank.",
+          "Große Dateien gehören in einen Speicher; sende stattdessen einen Verweis.",
+          "Für Auswertungen über lange Zeiträume hilft ein Stream oder eine Log-Plattform.",
+        ],
+        blocks: [
+          { kind: "p", text: "Queues sind dafür gebaut, kurz zu bleiben. Wenn du Daten durchsuchen, ändern oder monatelang aufbewahren musst, nimm eine Datenbank. Nachrichten sollten klein sein: Ab 4.0 liegt das Standardlimit bei 16 MiB, und große Payloads bremsen alles aus. Lege die Datei in einen Object Storage und sende ihre Adresse." },
+          { kind: "box", box: "keep", title: "Merke", body: ["Eine gesunde Queue ist kurz. Eine wachsende Queue heißt, dass die Consumer nicht hinterherkommen, und das ist einen Alarm wert."] },
+        ],
+      },
+      {
+        id: "check",
+        title: "Teste dich",
+        points: ["Was ist der Unterschied zwischen einer Queue und einem Stream?"],
+        blocks: [
+          { kind: "quiz", question: "Drei Dienste brauchen jedes Bestell-Ereignis, und ein neuer Reporting-Dienst soll später auch alle vergangenen Ereignisse lesen. Was passt am besten?", options: ["Eine Classic Queue, aus der alle vier Dienste konsumieren.", "Ein Stream: Jeder Dienst liest dasselbe Log an seiner eigenen Position, und neue Leser können am Anfang beginnen.", "Jedes Ereignis dreimal aus dem Shop senden."], answer: 1, why: "Die Consumer einer Queue konkurrieren um die Nachrichten, jedes Ereignis erreicht also nur einen von ihnen. Ein Stream behält die Ereignisse und lässt jeden Leser, auch spätere, dort beginnen, wo er möchte." },
+        ],
+      },
+    ],
+  },
+  {
     id: "basics",
     part: "basics",
     title: "Der Weg einer Nachricht",

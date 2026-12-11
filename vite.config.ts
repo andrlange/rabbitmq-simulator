@@ -43,8 +43,9 @@ export default defineConfig(({ mode }) => {
       target: "es2023",
       sourcemap: !single,
       emptyOutDir: true,
-      // The app is one bundle on purpose (it must also work as a single file).
-      chunkSizeWarningLimit: 1500,
+      // The app is one bundle on purpose (it must also work as a single file and under a
+      // sandbox CSP); most of it is the learning path in six languages. ~480 kB gzipped.
+      chunkSizeWarningLimit: 2000,
       rolldownOptions: {
         onwarn(warning, defaultHandler) {
           // react-compiler-runtime marks itself "use no memo"; dropping the directive is harmless.

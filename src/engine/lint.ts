@@ -4,7 +4,7 @@
  */
 import { isAvailable } from "./features";
 import { flowEdges } from "./layout";
-import { DEFAULT_EXCHANGE_ID, type Scenario } from "./scenario";
+import { DEFAULT_EXCHANGE_ID, type Scenario, isMqtt } from "./scenario";
 import { topicMatches } from "./routing/topic";
 
 export interface LintHint {
@@ -26,13 +26,18 @@ export function lint(s: Scenario): LintHint[] {
       if (q.maxLengthBytes === null && q.maxAge === null) hints.push({ target: q.id, code: "stream.noRetention", params: { name: q.name } });
       continue;
     }
-    const consumed = s.clients.consumers.some((c) => c.queue === q.id && c.active);
+    // Shovels drain their source queue; a stopping shovel (delete-after) does not count.
+    const consumed = s.clients.consumers.some((c) => c.queue === q.id && c.active)
+      || s.links.some((l) => l.kind === "shovel" && l.source === q.id && l.deleteAfter === null);
     const bounded = q.messageTtl !== null || q.maxLength !== null || q.maxLengthBytes !== null;
     if (incoming.has(q.id) && !consumed && !bounded) hints.push({ target: q.id, code: "queue.unbounded", params: { name: q.name } });
   }
 
   for (const x of s.topology.exchanges) {
-    const routes = s.topology.bindings.some((b) => b.source === x.id) || x.alternateExchange !== null;
+    // MQTT subscriptions and federation links create their bindings at run time.
+    const routes = s.topology.bindings.some((b) => b.source === x.id) || x.alternateExchange !== null
+      || s.clients.consumers.some((c) => isMqtt(c.protocol) && c.subscribeTo === x.id)
+      || s.links.some((l) => l.kind === "federation-exchange" && l.source === x.id);
     if (incoming.has(x.id) && !routes) hints.push({ target: x.id, code: "exchange.noRoute", params: { name: x.name } });
   }
 
@@ -45,6 +50,8 @@ export function lint(s: Scenario): LintHint[] {
     }
     const x = s.topology.exchanges.find((e) => e.id === p.exchange);
     if (!x || x.alternateExchange !== null || (x.type !== "direct" && x.type !== "topic")) continue;
+    if (s.clients.consumers.some((c) => isMqtt(c.protocol) && c.subscribeTo === x.id)) continue;
+    if (s.links.some((l) => l.kind === "federation-exchange" && l.source === x.id)) continue;
     const keys = s.topology.bindings.filter((b) => b.source === x.id).map((b) => b.routingKey);
     if (keys.length === 0) continue; // reported as exchange.noRoute
     const matches = (k: string): boolean => keys.some((bk) => (x.type === "direct" ? bk === k : topicMatches(bk, k)));

@@ -1,8 +1,8 @@
 /** Visual connections derived from a scenario (canvas edges and list view). */
-import { DEFAULT_EXCHANGE_ID, type ExchangeSpec, type Scenario } from "../../engine/scenario";
+import { DEFAULT_EXCHANGE_ID, type ExchangeSpec, type Scenario, isMqtt } from "../../engine/scenario";
 import { edgeIds, formatHeaderValue } from "../../engine/simulation";
 
-export type EdgeVariant = "producer" | "direct" | "binding" | "consumer" | "deadLetter" | "alternate";
+export type EdgeVariant = "producer" | "direct" | "binding" | "consumer" | "deadLetter" | "alternate" | "shovel" | "federation";
 
 export interface EdgeModel {
   id: string;
@@ -62,7 +62,17 @@ export function buildEdges(s: Scenario): EdgeModel[] {
     if (target !== undefined) out.push({ id: edgeIds.deadLetter(q.id), source: q.id, target, variant: "deadLetter", label: q.deadLetterRoutingKey, bindingId: null });
   }
   for (const c of s.clients.consumers) {
-    if (c.queue !== null) out.push({ id: edgeIds.consumer(c.id), source: c.queue, target: c.id, variant: "consumer", label: null, bindingId: null });
+    // MQTT subscribers bind a plugin-made queue to a topic exchange: drawn as exchange → consumer.
+    if (isMqtt(c.protocol)) {
+      if (c.subscribeTo !== null && exById.has(c.subscribeTo)) {
+        out.push({ id: edgeIds.consumer(c.id), source: c.subscribeTo, target: c.id, variant: "consumer", label: c.topicFilters.join(" "), bindingId: null });
+      }
+    } else if (c.queue !== null) out.push({ id: edgeIds.consumer(c.id), source: c.queue, target: c.id, variant: "consumer", label: null, bindingId: null });
+  }
+  const nodes = new Set([...exById.keys(), ...s.topology.queues.map((q) => q.id)]);
+  for (const l of s.links) {
+    if (!nodes.has(l.source) || !nodes.has(l.destination)) continue;
+    out.push({ id: edgeIds.link(l.id), source: l.source, target: l.destination, variant: l.kind === "shovel" ? "shovel" : "federation", label: l.name, bindingId: null });
   }
   return out;
 }

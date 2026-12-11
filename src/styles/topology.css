@@ -110,6 +110,11 @@
 .tube.v-alternate .tube-o { stroke: var(--ink-2); stroke-dasharray: 3 8; stroke-width: 3.5; }
 .tube.v-deadLetter .tube-i, .tube.v-alternate .tube-i { display: none; }
 .tube.v-deadLetter.sel .tube-o, .tube.v-alternate.sel .tube-o { stroke-width: 5; }
+/* Shovels and federation links: dotted or dash-dot inner rail, distinct from bindings by shape, not only colour. */
+.tube.v-shovel .tube-o, .tube.v-federation .tube-o { stroke: var(--ink-2); stroke-width: 6; }
+.tube.v-shovel .tube-i { stroke-width: 2.5; stroke-dasharray: 2 5; }
+.tube.v-federation .tube-i { stroke-width: 2.5; stroke-dasharray: 12 4 2 4; }
+.tube.v-shovel.sel .tube-o, .tube.v-federation.sel .tube-o { stroke: var(--primary); }
 .tube-hit { stroke: transparent !important; }
 .capsule rect { fill: var(--msg); }
 .capsule.dead rect { fill: var(--danger); }

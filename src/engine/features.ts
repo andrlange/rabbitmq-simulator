@@ -27,6 +27,19 @@ export const FEATURES = {
   // exchanges
   "exchange.headers.withX": { since: "3.10" },
   "exchange.localRandom": { since: "4.0" },
+  // plugins (shipped unless noted)
+  "plugin.consistentHash": { since: "3.5" },
+  // Community plugin rabbitmq-delayed-message-exchange; archived and deprecated with 4.3.
+  "plugin.delayedMessage": { since: "3.5", deprecated: "4.3" },
+  "plugin.eventExchange": { since: "3.6" },
+  "plugin.shovel": { since: "3.5" },
+  "plugin.federation": { since: "3.5" },
+  // broker limits and flow control
+  "broker.alarms": { since: "3.5" },
+  "broker.vhostLimits": { since: "3.7" },
+  "broker.maxMessageSize": { since: "3.8" },
+  "broker.maxMessageSize16MiB": { since: "4.0" },
+  "broker.interceptors": { since: "4.2" },
   // consumers
   "consumer.globalQos": { since: "3.5", deprecated: "3.13" },
   "consumer.priority": { since: "3.5" },
@@ -58,9 +71,12 @@ export const FEATURES = {
   "stream.filter.amqp": { since: "4.1" },
   "stream.filter.sql": { since: "4.2" },
   "stream.initialOffset": { since: "4.4" },
-  // protocols
+  // protocols (MQTT and STOMP are plugins shipped with every version)
   "protocol.mqtt5": { since: "3.13" },
+  "protocol.mqttQuorum": { since: "3.10" },
+  "protocol.mqttQos0Queue": { since: "3.12" },
   "protocol.amqp10.core": { since: "4.0" },
+  "protocol.stream": { since: "3.9" },
   // cluster
   "metadata.khepri": { since: "3.13" },
   "metadata.khepriDefault": { since: "4.2" },

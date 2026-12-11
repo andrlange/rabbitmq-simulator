@@ -10,7 +10,7 @@ import { useEditor } from "./editor";
 import { gateReason } from "./gate";
 import { loadDemo, openCatalog, openScenario, useSession } from "./session";
 
-const AREAS: CatalogArea[] = ["queues", "streams", "cluster"];
+const AREAS: CatalogArea[] = ["queues", "streams", "integration", "cluster"];
 const close = (): void => openCatalog(false);
 
 function Entry({ e, onLoaded }: { e: CatalogEntry; onLoaded: () => void }) {

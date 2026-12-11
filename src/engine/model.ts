@@ -1,6 +1,22 @@
 /** Core AMQP 0-9-1 domain types used by the engine. */
 
-export type ExchangeType = "direct" | "fanout" | "topic" | "headers";
+/** Built-in exchange types. */
+export const CORE_EXCHANGE_TYPES = ["direct", "fanout", "topic", "headers"] as const;
+export type CoreExchangeType = (typeof CORE_EXCHANGE_TYPES)[number];
+
+/**
+ * Exchange types from plugins: consistent hash (shipped plugin), local random (core, 4.0+),
+ * and delayed message (community plugin).
+ */
+export const PLUGIN_EXCHANGE_TYPES = ["x-consistent-hash", "x-local-random", "x-delayed-message"] as const;
+export type PluginExchangeType = (typeof PLUGIN_EXCHANGE_TYPES)[number];
+
+export type ExchangeType = CoreExchangeType | PluginExchangeType;
+export const EXCHANGE_TYPES: readonly ExchangeType[] = [...CORE_EXCHANGE_TYPES, ...PLUGIN_EXCHANGE_TYPES];
+
+export function isCoreExchangeType(t: unknown): t is CoreExchangeType {
+  return CORE_EXCHANGE_TYPES.some((x) => x === t);
+}
 
 export type HeaderValue =
   | string
@@ -63,6 +79,7 @@ export const ReplyCode = {
   NOT_FOUND: 404,
   RESOURCE_LOCKED: 405,
   PRECONDITION_FAILED: 406,
+  COMMAND_INVALID: 503,
   NOT_ALLOWED: 530,
   NOT_IMPLEMENTED: 540,
 } as const;

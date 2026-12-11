@@ -207,14 +207,23 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [x] Stream demos (replay, retention, super stream, filtering); definitions.json import/export of streams and super streams
 
 ### M4 – Protocols and plugins
-- Client protocol profiles: AMQP 0-9-1, AMQP 1.0 (core ≥4.0), MQTT 3.1.1/5 (MQTT 5 ≥3.13), STOMP,
-  stream protocol, Web-MQTT/Web-STOMP, modelled as capabilities (MQTT QoS → queue type, AMQP 1.0
-  outcomes accepted/released/rejected/modified)
-- Exchange plugins: consistent-hash, local-random (≥4.0), delayed-message (community, deprecated ≥4.3),
-  event exchange, recent history
-- Shovel (dynamic; local ≥4.2) and federation (exchange/queue), between vhosts and simulated clusters
-- Flow control: credit flow, memory/disk alarms, `connection.blocked`, max message size, limits
-- Message interceptors (≥4.2) as a concept feature
+- [x] Client protocol profiles: AMQP 0-9-1, AMQP 1.0 (≥4.0; outcomes released/modified/rejected, no
+  mandatory), MQTT 3.1.1/5 (MQTT 5 ≥3.13; topic translation, QoS 0/1, subscription queues on a topic
+  exchange, `mqtt.durable_queue_type` quorum ≥3.10), STOMP (destinations shown), stream protocol (≥3.9)
+- [ ] Web-MQTT/Web-STOMP (same semantics as MQTT/STOMP; transport only), MQTT 5 extras (message expiry,
+  shared subscriptions), AMQP 1.0 filter expressions (≥4.1)
+- [x] Exchange plugins: consistent-hash (weights, hash-header/property), local-random (≥4.0),
+  delayed-message (community, deprecated ≥4.3; held messages), event exchange
+- [ ] Recent history exchange
+- [x] Shovel (dynamic; ack modes, delete-after) and federation (exchange with max-hops, queue), modelled inside
+  one vhost; `definitions.json` import/export as parameters and policies
+- [ ] Links between simulated clusters (needs M5)
+- [x] Flow control: memory/disk alarms with `connection.blocked`, max message size (≥3.8; 16 MiB default ≥4.0),
+  vhost limits (max queues, max connections ≥3.7)
+- [ ] Credit flow (internal back pressure, throughput mode only)
+- [x] Message interceptors (≥4.2): timestamp and routing node
+- [x] Demos: consistent hash, delayed exchange, MQTT sensors, AMQP 1.0 outcomes, memory alarm, event exchange,
+  shovel, federation
 
 ### M5 – Cluster simulation
 - Several nodes with optional AZ tags; stop/start nodes, draw network partitions

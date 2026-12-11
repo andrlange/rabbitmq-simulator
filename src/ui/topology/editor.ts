@@ -12,7 +12,10 @@ import {
   defaultExchange,
   defaultProducer,
   defaultQueue,
+  defaultLink,
   emptyScenario,
+  isMqtt,
+  type LinkKind,
   nodeKind,
 } from "../../engine/scenario";
 import type { Version } from "../../engine/version";
@@ -150,10 +153,14 @@ export function removeNode(id: string): void {
     d.clients.producers = d.clients.producers.filter((x) => x.id !== id);
     d.clients.consumers = d.clients.consumers.filter((x) => x.id !== id);
     d.topology.bindings = d.topology.bindings.filter((b) => b.source !== id && b.destination !== id);
+    d.links = d.links.filter((l) => l.source !== id && l.destination !== id);
     for (const x of d.topology.exchanges) if (x.alternateExchange === id) x.alternateExchange = null;
     for (const q of d.topology.queues) if (q.deadLetterExchange === id) q.deadLetterExchange = null;
     for (const p of d.clients.producers) if (p.exchange === id) p.exchange = null;
-    for (const c of d.clients.consumers) if (c.queue === id) c.queue = null;
+    for (const c of d.clients.consumers) {
+      if (c.queue === id) c.queue = null;
+      if (c.subscribeTo === id) c.subscribeTo = null;
+    }
     delete d.layout[id];
   });
   select(null);
@@ -165,8 +172,9 @@ export function removeEdge(edgeId: string): void {
   const ownerId = rest.split(">")[0] ?? "";
   update((d) => {
     if (kind === "b") d.topology.bindings = d.topology.bindings.filter((b) => b.id !== rest);
+    else if (kind === "l") d.links = d.links.filter((l) => l.id !== rest);
     else if (kind === "p") for (const p of d.clients.producers) { if (p.id === ownerId) p.exchange = null; }
-    else if (kind === "c") for (const c of d.clients.consumers) { if (c.id === ownerId) c.queue = null; }
+    else if (kind === "c") for (const c of d.clients.consumers) { if (c.id === ownerId) { c.queue = null; c.subscribeTo = null; } }
     else if (kind === "d") for (const q of d.topology.queues) { if (q.id === ownerId) q.deadLetterExchange = null; }
     else if (kind === "a") for (const x of d.topology.exchanges) { if (x.id === ownerId) x.alternateExchange = null; }
   });
@@ -179,6 +187,32 @@ export function removeSelection(): void {
   else if (sel?.type === "edge") removeEdge(sel.id);
 }
 
+/** Which link kinds can run from `source` to `target`. */
+export function linkKindsFor(s: Scenario, source: string, target: string): LinkKind[] {
+  if (source === target) return [];
+  const q = (id: string) => s.topology.queues.find((x) => x.id === id);
+  const x = (id: string) => s.topology.exchanges.find((e) => e.id === id && e.id !== DEFAULT_EXCHANGE_ID);
+  const sq = q(source);
+  const queueLike = (v: ReturnType<typeof q>): boolean => v !== undefined && v.type !== "stream" && v.type !== "super-stream";
+  const out: LinkKind[] = [];
+  if (queueLike(sq) && (queueLike(q(target)) || x(target))) out.push("shovel");
+  if (queueLike(sq) && queueLike(q(target))) out.push("federation-queue");
+  if (x(source) && x(target)) out.push("federation-exchange");
+  return out;
+}
+
+/** Adds a shovel or federation link (keyboard and list-view path; the canvas drag creates bindings). */
+export function addLink(kind: LinkKind, source: string, destination: string): void {
+  let id = "";
+  update((d) => {
+    id = nextId(d, "link");
+    const l = defaultLink(id, kind, source, destination);
+    l.name = `${kind === "shovel" ? "shovel" : "federation"}-${id}`;
+    d.links.push(l);
+  });
+  select({ type: "edge", id: `l:${id}` });
+}
+
 /** Can a drag from `source` to `target` create something meaningful? */
 export function canConnect(s: Scenario, source: string, target: string): boolean {
   if (source === target) return false;
@@ -188,6 +222,12 @@ export function canConnect(s: Scenario, source: string, target: string): boolean
   // Super streams own their exchange and bindings; streams do not dead-letter.
   if (a === "exchange" && b === "queue" && typeOf(target) === "super-stream") return false;
   if (a === "queue" && b === "exchange" && typeOf(source) !== "classic" && typeOf(source) !== "quorum") return false;
+  // MQTT subscribers attach to a topic exchange; the plugin creates their queue.
+  const mqttConsumer = (id: string): boolean => s.clients.consumers.some((c) => c.id === id && isMqtt(c.protocol));
+  const topic = (id: string): boolean => s.topology.exchanges.some((x) => x.id === id && x.type === "topic");
+  if ((b === "consumer" && mqttConsumer(target)) || (a === "consumer" && mqttConsumer(source))) {
+    return (a === "exchange" && topic(source)) || (b === "exchange" && topic(target));
+  }
   return (
     (a === "producer" && (b === "exchange" || b === "queue")) ||
     (a === "exchange" && (b === "exchange" || b === "queue")) ||
@@ -219,10 +259,16 @@ export function connect(source: string, target: string): ConnectResult {
         p.routingKeys = [d.topology.queues.find((q) => q.id === target)?.name ?? ""];
       }
       created = { type: "node", id: source };
+    } else if ((a === "exchange" && b === "consumer") || (a === "consumer" && b === "exchange")) {
+      // MQTT subscription
+      const c = d.clients.consumers.find((x) => x.id === (b === "consumer" ? target : source));
+      if (c) c.subscribeTo = b === "consumer" ? source : target;
+      created = { type: "node", id: c?.id ?? target };
     } else if (a === "exchange") {
       const x = d.topology.exchanges.find((e) => e.id === source);
       const destName = d.topology.queues.find((q) => q.id === target)?.name ?? d.topology.exchanges.find((e) => e.id === target)?.name ?? "";
-      const routingKey = x?.type === "direct" ? destName : x?.type === "topic" ? "#" : "";
+      const kind = x?.type === "x-delayed-message" ? x.delayedType : x?.type;
+      const routingKey = kind === "direct" ? destName : kind === "topic" ? "#" : kind === "x-consistent-hash" ? "10" : "";
       const id = nextId(d, "binding");
       d.topology.bindings.push({ id, source, destination: target, routingKey, arguments: x?.type === "headers" ? { "x-match": "all" } : {} });
       created = { type: "edge", id: `b:${id}` };

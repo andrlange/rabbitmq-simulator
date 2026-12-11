@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { LintHint } from "../../engine/lint";
 import type { SimIssue, TraceEvent } from "../../engine/simulation";
 
-const REPLY_CODES = new Set([312, 403, 404, 405, 406, 530, 540]);
+const REPLY_CODES = new Set([312, 403, 404, 405, 406, 503, 530, 540]);
 
 export function replyText(t: TFunction, code: number): string {
   return REPLY_CODES.has(code) ? t(`reply.${code}`) : t("reply.other", { code });
@@ -39,6 +39,7 @@ export function traceText(t: TFunction, e: TraceEvent): string {
       return t(p["redelivered"] === true ? "trace.redelivered" : "trace.delivered", { queue: p["queue"], consumer: p["consumer"] });
     case "acked": return t("trace.acked", { consumer: p["consumer"] });
     case "nacked":
+      if (p["method"] === "released" || p["method"] === "modified" || p["method"] === "rejected") return t(`trace.outcome.${p["method"]}`, { consumer: p["consumer"] });
       if (p["requeue"] !== true) return t("trace.nackedDrop", { consumer: p["consumer"] });
       return t(p["method"] === "reject" ? "trace.rejectedRequeue" : "trace.nackedRequeue", { consumer: p["consumer"] });
     case "requeued": {
@@ -65,6 +66,19 @@ export function traceText(t: TFunction, e: TraceEvent): string {
     case "retention": return t("trace.retention", { queue: p["queue"], count: p["count"], offset: p["offset"] });
     case "chunk-skipped": return t("trace.chunkSkipped", { queue: p["queue"], consumer: p["consumer"], count: p["count"], offset: p["offset"] });
     case "client-filtered": return t("trace.clientFiltered", { consumer: p["consumer"], value: p["value"] === "" ? "-" : p["value"] });
+    case "delayed": return t("trace.delayed", { exchange: p["exchange"], until: (Number(p["until"]) / 1000).toFixed(1) });
+    case "broker-event": return t("trace.brokerEvent", { name: p["name"] });
+    case "alarm":
+      return t(p["active"] === true ? "trace.alarmSet" : "trace.alarmCleared", { resource: t(`broker.resource.${String(p["resource"])}`) });
+    case "connection-refused": return t("trace.connectionRefused", { client: p["client"], limit: p["limit"] });
+    case "publisher-blocked": return t("trace.publisherBlocked", { producer: p["producer"] });
+    case "publisher-unblocked": return t("trace.publisherUnblocked", { producer: p["producer"] });
+    case "unroutable-released": return t("trace.unroutableReleased");
+    case "link-transferred": return t("trace.linkTransferred", { link: p["link"], from: p["from"], to: p["to"] });
+    case "link-dropped": return t("trace.linkDropped", { link: p["link"], hops: p["hops"] });
+    case "link-done": return t("trace.linkDone", { link: p["link"], count: p["count"] });
+    case "link-error": return t("trace.linkError", { link: p["link"] });
+    case "subscribed": return t("trace.subscribed", { consumer: p["consumer"], queue: p["queue"], exchange: p["exchange"], filters: p["filters"] });
     default: return e.type;
   }
 }

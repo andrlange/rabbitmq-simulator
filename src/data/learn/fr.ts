@@ -3,6 +3,81 @@ import type { LearnChapter } from "./types";
 /** French learning path: mirrors the structure of en.ts. */
 export const FR: LearnChapter[] = [
   {
+    id: "intro",
+    part: "basics",
+    title: "Qu'est-ce que RabbitMQ ?",
+    lead: "Une courte orientation : ce qu'est RabbitMQ, quels problèmes il résout, et quand un autre outil convient mieux.",
+    minutes: 4,
+    sections: [
+      {
+        id: "what",
+        title: "Un message broker",
+        points: [
+          "RabbitMQ est un message broker open source.",
+          "Les applications lui remettent des messages ; il les route, les stocke et les livre.",
+          "Il parle plusieurs protocoles et fonctionne sur un seul nœud ou en cluster.",
+        ],
+        blocks: [
+          { kind: "p", text: "RabbitMQ est un **message broker** : un serveur qui accepte les messages de certaines applications et les livre à d'autres. Apparu en 2007, il est écrit en Erlang et distribué en open source sous la Mozilla Public License 2.0. Aujourd'hui, une équipe de Broadcom le maintient avec la communauté." },
+          { kind: "p", text: "Les clients se connectent via **AMQP 0-9-1**, son protocole d'origine, et depuis la 4.0 aussi via **AMQP 1.0**. Des plugins ajoutent **MQTT** pour les appareils et **STOMP** pour les clients texte simples, et le **protocole stream** offre un accès rapide aux streams. Il existe des bibliothèques clientes pour pratiquement tous les langages." },
+        ],
+      },
+      {
+        id: "why",
+        title: "Pourquoi placer un broker entre les deux",
+        points: [
+          "Émetteurs et destinataires n'ont plus besoin de se connaître ni de s'attendre.",
+          "Les queues absorbent les pics de charge ; les consumers travaillent à leur rythme.",
+          "Les acquittements et les confirms fiabilisent les transmissions.",
+        ],
+        blocks: [
+          { kind: "p", text: "Sans broker, une boutique en ligne qui enregistre une commande doit appeler directement la facturation, l'expédition et l'envoi d'e-mails, et elle échoue dès que l'un d'eux est indisponible ou lent. Avec un broker, elle publie un seul message, **order.created**, et passe à la suite. Chaque service récupère sa copie quand il est prêt." },
+          { kind: "list", items: [
+            "**Découplage :** on peut ajouter, remplacer ou redémarrer des services sans toucher à l'émetteur.",
+            "**Mise en tampon :** une rafale de messages attend dans une queue au lieu de surcharger les destinataires.",
+            "**Répartition du travail :** plusieurs consumers se partagent une queue et montent en charge ensemble.",
+            "**Transmission fiable :** un message ne quitte le broker que lorsqu'un consumer l'a acquitté.",
+          ] },
+          { kind: "demo", demo: "pub-sub", text: "Un message, plusieurs services : chaque abonné reçoit sa propre copie." },
+        ],
+      },
+      {
+        id: "models",
+        title: "Queues et streams",
+        points: [
+          "Une queue remet chaque message à un seul consumer, puis l'oublie.",
+          "Un stream conserve un journal en ajout seul que chaque consumer peut lire et relire.",
+          "La suite de ce parcours couvre les deux, étape par étape.",
+        ],
+        blocks: [
+          { kind: "p", text: "RabbitMQ offre deux façons de conserver les messages. Une **queue** fonctionne comme une liste de tâches : un consumer prend un message, le confirme, et il disparaît. Les classic queues vivent sur un seul nœud ; les **quorum queues** se répliquent sur plusieurs nœuds et sont le choix sûr par défaut pour les données importantes. Un **stream** fonctionne comme un journal de bord : les messages restent jusqu'à ce qu'une limite de rétention les supprime, et chaque consumer lit depuis sa propre position." },
+          { kind: "diagram", diagram: "stream", caption: "Un stream : un seul journal, plusieurs lecteurs chacun à sa position.", text: "Un producer ajoute des messages au stream. Deux consumers lisent le même journal indépendamment : l'un depuis le premier offset, l'autre uniquement les nouveaux messages." },
+        ],
+      },
+      {
+        id: "limits",
+        title: "Quand autre chose convient mieux",
+        points: [
+          "Un broker fait transiter des messages ; ce n'est pas une base de données.",
+          "Les gros fichiers ont leur place dans un stockage ; envoyez plutôt une référence.",
+          "Pour l'analyse sur de longs historiques, un stream ou une plateforme de logs aide.",
+        ],
+        blocks: [
+          { kind: "p", text: "Les queues sont conçues pour rester courtes. Si vous devez rechercher, modifier ou conserver des données pendant des mois, utilisez une base de données. Les messages doivent être petits : depuis la 4.0, la limite par défaut est de 16 MiB, et les gros payloads ralentissent tout. Placez le fichier dans un stockage objet et envoyez son adresse." },
+          { kind: "box", box: "keep", title: "À retenir", body: ["Une queue saine est courte. Une queue qui grossit signifie que les consumers ne suivent pas, et cela mérite une alerte."] },
+        ],
+      },
+      {
+        id: "check",
+        title: "Testez-vous",
+        points: ["Quelle est la différence entre une queue et un stream ?"],
+        blocks: [
+          { kind: "quiz", question: "Trois services ont besoin de chaque événement de commande, et un nouveau service de reporting devra plus tard lire aussi tous les événements passés. Quelle solution convient le mieux ?", options: ["Une seule classic queue dont les quatre services consomment.", "Un stream : chaque service lit le même journal à sa propre position, et les nouveaux lecteurs peuvent commencer au début.", "Envoyer chaque événement trois fois depuis la boutique."], answer: 1, why: "Les consumers d'une même queue se disputent les messages : chaque événement n'atteint donc qu'un seul d'entre eux. Un stream conserve les événements et permet à chaque lecteur, y compris les plus tardifs, de commencer où il le souhaite." },
+        ],
+      },
+    ],
+  },
+  {
     id: "basics",
     part: "basics",
     title: "Le trajet d'un message",

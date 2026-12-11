@@ -3,6 +3,81 @@ import type { LearnChapter } from "./types";
 /** English learning path: the reference every other language mirrors. Original text, no copied documentation. */
 export const EN: LearnChapter[] = [
   {
+    id: "intro",
+    part: "basics",
+    title: "What is RabbitMQ?",
+    lead: "A short orientation: what RabbitMQ is, which problems it solves, and when another tool fits better.",
+    minutes: 4,
+    sections: [
+      {
+        id: "what",
+        title: "A message broker",
+        points: [
+          "RabbitMQ is an open-source message broker.",
+          "Applications hand it messages; it routes, stores and delivers them.",
+          "It speaks several protocols and runs as a single node or a cluster.",
+        ],
+        blocks: [
+          { kind: "p", text: "RabbitMQ is a **message broker**: a server that accepts messages from some applications and delivers them to others. It appeared in 2007, is written in Erlang and is open source under the Mozilla Public License 2.0. Today a team at Broadcom maintains it together with the community." },
+          { kind: "p", text: "Clients connect over **AMQP 0-9-1**, its original protocol, and over **AMQP 1.0**, which is built in since 4.0 (before, it was a plugin). Plugins add **MQTT** for devices and **STOMP** for simple text clients, and the **stream protocol** gives fast access to streams. Client libraries exist for practically every language." },
+        ],
+      },
+      {
+        id: "why",
+        title: "Why put a broker in between",
+        points: [
+          "Senders and receivers no longer need to know or wait for each other.",
+          "Queues absorb load peaks; consumers work at their own pace.",
+          "Acknowledgements and confirms make hand-overs reliable.",
+        ],
+        blocks: [
+          { kind: "p", text: "Without a broker, a web shop that places an order has to call billing, shipping and e-mail directly, and fails when one of them is down or slow. With a broker it publishes one message, **order.created**, and moves on. Each service picks up its copy when it is ready." },
+          { kind: "list", items: [
+            "**Decoupling:** services can be added, replaced or restarted without touching the sender.",
+            "**Buffering:** a burst of messages waits in a queue instead of overloading the receivers.",
+            "**Work distribution:** several consumers share one queue and scale out together.",
+            "**Reliable hand-over:** a message leaves the broker only when a consumer has acknowledged it.",
+          ] },
+          { kind: "demo", demo: "pub-sub", text: "One message, several services: every subscriber gets its own copy." },
+        ],
+      },
+      {
+        id: "models",
+        title: "Queues and streams",
+        points: [
+          "A queue hands each message to one consumer and then forgets it.",
+          "A stream keeps an append-only log that every consumer can read and replay.",
+          "The rest of this path covers both, step by step.",
+        ],
+        blocks: [
+          { kind: "p", text: "RabbitMQ offers two ways to keep messages. A **queue** works like a to-do list: a consumer takes a message, confirms it, and it is gone. Classic queues live on one node; **quorum queues** replicate to several nodes and are the safe default for important data. A **stream** works like a log book: messages stay until a retention limit removes them, and each consumer reads from its own position." },
+          { kind: "diagram", diagram: "stream", caption: "A stream: one log, several readers at their own position.", text: "A producer appends to the stream. Two consumers read the same log independently: one from the first offset, one only new messages." },
+        ],
+      },
+      {
+        id: "limits",
+        title: "When something else fits better",
+        points: [
+          "A broker moves messages; it is not a database.",
+          "Large files belong in storage; send a reference instead.",
+          "For analytics over long histories, a stream or a log platform helps.",
+        ],
+        blocks: [
+          { kind: "p", text: "Queues are built to stay short. If you need to search, update or keep data for months, use a database. Messages should be small: from 4.0 the default limit is 16 MiB, and large payloads slow everything down. Put the file in object storage and send its address." },
+          { kind: "box", box: "keep", title: "Keep in mind", body: ["A healthy queue is short. A growing queue means consumers cannot keep up, and that is worth an alert."] },
+        ],
+      },
+      {
+        id: "check",
+        title: "Check yourself",
+        points: ["What is the difference between a queue and a stream?"],
+        blocks: [
+          { kind: "quiz", question: "Three services need every order event, and a new reporting service should later read all past events too. What fits best?", options: ["One classic queue that all four services consume from.", "A stream: every service reads the same log at its own position, and new readers can start at the beginning.", "Sending each event three times from the shop."], answer: 1, why: "Consumers of one queue compete for messages, so each event reaches only one of them. A stream keeps the events and lets every reader, including later ones, start where it wants." },
+        ],
+      },
+    ],
+  },
+  {
     id: "basics",
     part: "basics",
     title: "How a message travels",

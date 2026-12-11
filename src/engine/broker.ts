@@ -4,6 +4,7 @@ import {
   type Arguments,
   type BindingDef,
   type ExchangeDef,
+  EXCHANGE_TYPES,
   type HeaderValue,
   type Headers,
   type Message,
@@ -23,14 +24,17 @@ import {
 } from "./queues/queue";
 import { DEFAULT_SEGMENT_SIZE, type OffsetSpec, StreamQueue, type StreamSettings, parseMaxAge } from "./queues/stream";
 import { X_MATCH_VALUES } from "./routing/headers";
-import { route, type RoutingTopology } from "./routing/router";
+import { type RouteContext, route, type RoutingTopology } from "./routing/router";
 import type { Rng } from "./rng";
 import type { Version } from "./version";
 
 export type DeathReason = "rejected" | "expired" | "maxlen" | "delivery_limit";
 
 /** Why a delivered message came back to its queue. */
-export type ReturnCause = "nack" | "reject" | "lost" | "timeout";
+export type ReturnCause = "nack" | "reject" | "lost" | "timeout" | "released" | "modified";
+
+/** How a consumer settled a message: AMQP 0-9-1 methods or AMQP 1.0 outcomes. */
+export type SettleMethod = "nack" | "reject" | "released" | "modified" | "rejected";
 
 /** Global consumer timeout default (rabbit.consumer_timeout), 30 minutes. */
 export const DEFAULT_CONSUMER_TIMEOUT = 1_800_000;
@@ -50,7 +54,7 @@ export type BrokerEvent =
     deliveryCount: number; /** Stream offset, or null for queues. */ offset: number | null;
   }
   | { type: "acked"; time: number; messageId: number; queue: string; consumerTag: string; deliveryTag: number }
-  | { type: "nacked"; time: number; messageId: number; queue: string; consumerTag: string; deliveryTag: number; requeue: boolean; method: "nack" | "reject" }
+  | { type: "nacked"; time: number; messageId: number; queue: string; consumerTag: string; deliveryTag: number; requeue: boolean; method: SettleMethod }
   | { type: "requeued"; time: number; messageId: number; queue: string; cause: ReturnCause; deliveryCount: number; delayedUntil: number | null }
   | { type: "dead-lettered"; time: number; messageId: number; queue: string; reason: DeathReason; exchange: string; targets: string[]; bindings: BindingDef[]; alternates: string[] }
   | { type: "discarded"; time: number; messageId: number; queue: string; reason: DeathReason | "dead-letter-cycle" }
@@ -60,7 +64,15 @@ export type BrokerEvent =
   | { type: "active-consumer"; time: number; queue: string; consumerTag: string }
   | { type: "appended"; time: number; messageId: number; queue: string; offset: number }
   | { type: "retention"; time: number; queue: string; removed: number; firstOffset: number }
-  | { type: "chunk-skipped"; time: number; queue: string; consumerTag: string; firstOffset: number; count: number };
+  | { type: "chunk-skipped"; time: number; queue: string; consumerTag: string; firstOffset: number; count: number }
+  /** A delayed-message exchange holds the message until `until`. */
+  | { type: "delayed"; time: number; messageId: number; exchange: string; until: number }
+  /** Memory or disk alarm raised or cleared: publishing connections are blocked while any alarm is active. */
+  | { type: "alarm"; time: number; resource: AlarmResource; active: boolean; usage: number; limit: number }
+  /** The event exchange plugin published a broker event (queue.created, consumer.created, …). */
+  | { type: "broker-event"; time: number; name: string };
+
+export type AlarmResource = "memory" | "disk";
 
 /** Hint about a declaration that behaves differently in the selected version. */
 export interface DeclareWarning {
@@ -161,10 +173,66 @@ interface Consumer {
   stream: StreamCursor | null;
 }
 
+export interface BrokerLimits {
+  /** max_message_size in bytes; null or undefined = the version's default. */
+  maxMessageSize?: number | null;
+  /** vhost limit max-queues; null = unlimited. */
+  maxQueues?: number | null;
+  /** Memory budget (model): bytes held by queues (ready and unacknowledged) that raise the memory alarm. */
+  memoryLimit?: number | null;
+  /** Disk budget (model): bytes of persistent messages and stream data that raise the disk alarm. */
+  diskLimit?: number | null;
+}
+
+export interface Interceptors {
+  /** set_header_timestamp: header timestamp_in_ms and the timestamp property. */
+  timestamp?: boolean;
+  /** set_header_routing_node: header x-routed-by with the node name. */
+  routingNode?: boolean;
+  /** Overwrite values the publisher already set. */
+  overwrite?: boolean;
+}
+
 export interface BrokerOptions {
   version: Version;
   clock: () => number;
   rng: Rng;
+  limits?: BrokerLimits;
+  /** Event exchange plugin: broker events go to amq.rabbitmq.event. */
+  eventExchange?: boolean;
+  /** Incoming message interceptors (4.2+). */
+  interceptors?: Interceptors;
+  /** Node name, e.g. for x-routed-by. */
+  nodeName?: string;
+}
+
+/** Name of the event exchange plugin's topic exchange. */
+export const EVENT_EXCHANGE = "amq.rabbitmq.event";
+
+/** Largest max_message_size RabbitMQ accepts (512 MiB). */
+const MAX_MESSAGE_SIZE_CEILING = 536_870_912;
+
+/** Bytes a message occupies on disk: persistent messages in durable queues. */
+function persistentBytes(qm: QueuedMessage, durable: boolean): number {
+  return durable && qm.message.properties.deliveryMode === 2 ? qm.message.bodySize : 0;
+}
+
+/**
+ * Effective max_message_size: 16 MiB by default from 4.0, 128 MiB in 3.8–3.13 (both
+ * configurable up to 512 MiB); before 3.8 there is no configurable limit.
+ * https://www.rabbitmq.com/docs/configure#config-items
+ */
+export function effectiveMaxMessageSize(version: Version, configured: number | null | undefined): number | null {
+  if (!isAvailable("broker.maxMessageSize", version)) return null;
+  if (configured !== null && configured !== undefined) return Math.min(Math.max(1, configured), MAX_MESSAGE_SIZE_CEILING);
+  return isAvailable("broker.maxMessageSize16MiB", version) ? 16_777_216 : 134_217_728;
+}
+
+interface DelayedPublish {
+  until: number;
+  exchange: string;
+  routingKeys: string[];
+  message: Message;
 }
 
 const PREDECLARED: ReadonlyArray<[string, ExchangeDef["type"]]> = [
@@ -216,13 +284,29 @@ export class Broker {
   private readonly listeners = new Set<(e: BrokerEvent) => void>();
   private nextMessageId = 1;
   private nextConsumerId = 1;
+  private readonly limits: BrokerLimits;
+  private readonly interceptors: Interceptors;
+  private readonly nodeName: string;
+  private readonly eventExchange: boolean;
+  /** Messages a delayed-message exchange holds, in arrival order. */
+  private delayedPublishes: DelayedPublish[] = [];
+  private readonly alarms = new Set<AlarmResource>();
+  private pendingBrokerEvents: Array<{ name: string; headers: Headers }> = [];
+  private flushingBrokerEvents = false;
 
   constructor(opts: BrokerOptions) {
     this.version = opts.version;
     this.clock = opts.clock;
     this.rng = opts.rng;
+    this.limits = opts.limits ?? {};
+    this.interceptors = isAvailable("broker.interceptors", opts.version) ? (opts.interceptors ?? {}) : {};
+    this.nodeName = opts.nodeName ?? "rabbit@node1";
+    this.eventExchange = opts.eventExchange === true && isAvailable("plugin.eventExchange", opts.version);
     for (const [name, type] of PREDECLARED) {
       this.exchanges.set(name, { name, type, durable: true, autoDelete: false, internal: false, arguments: {} });
+    }
+    if (this.eventExchange) {
+      this.exchanges.set(EVENT_EXCHANGE, { name: EVENT_EXCHANGE, type: "topic", durable: true, autoDelete: false, internal: false, arguments: {} });
     }
     this.consumers.set(GET_CONSUMER, {
       tag: GET_CONSUMER, queue: "", prefetch: 0, autoAck: false, priority: 0, nextDeliveryTag: 1, unacked: new Map(), deliveredAt: new Map(), onDelivery: undefined, stream: null,
@@ -305,6 +389,7 @@ export class Broker {
     const take = (t: number | null): void => {
       if (t !== null && (min === null || t < min)) min = t;
     };
+    for (const d of this.delayedPublishes) take(d.until);
     for (const q of this.queues.values()) {
       take(q.nextExpiry());
       take(q.nextAvailable());
@@ -329,6 +414,7 @@ export class Broker {
     const full: ExchangeDef = {
       durable: true, autoDelete: false, internal: false, arguments: {}, ...def,
     };
+    this.checkExchangeType(full);
     if (full.name === "" || full.name.startsWith("amq.")) {
       const existing = this.exchanges.get(full.name);
       if (full.name !== "" && existing && existing.type === full.type) return { name: full.name, warnings: [] };
@@ -342,7 +428,31 @@ export class Broker {
       return { name: full.name, warnings: [] };
     }
     this.exchanges.set(full.name, full);
+    this.brokerEvent("exchange.created", { name: full.name, type: full.type, durable: full.durable });
     return { name: full.name, warnings: [] };
+  }
+
+  /**
+   * Exchange types from plugins exist only where the plugin (or, for local random, the
+   * version) provides them; RabbitMQ answers an unknown type with COMMAND_INVALID.
+   */
+  private checkExchangeType(ex: ExchangeDef): void {
+    const known = EXCHANGE_TYPES.includes(ex.type);
+    const gate =
+      ex.type === "x-local-random" ? "exchange.localRandom"
+      : ex.type === "x-consistent-hash" ? "plugin.consistentHash"
+      : ex.type === "x-delayed-message" ? "plugin.delayedMessage"
+      : null;
+    if (!known || (gate !== null && !isAvailable(gate, this.version))) {
+      throw new AmqpError(ReplyCode.COMMAND_INVALID, `invalid exchange type '${ex.type}'`);
+    }
+    if (ex.type === "x-delayed-message") {
+      // https://github.com/rabbitmq/rabbitmq-delayed-message-exchange#usage
+      const t = ex.arguments["x-delayed-type"];
+      if (t !== "direct" && t !== "fanout" && t !== "topic" && t !== "headers") {
+        throw new AmqpError(ReplyCode.PRECONDITION_FAILED, "Invalid argument, 'x-delayed-type' must be an existing exchange type");
+      }
+    }
   }
 
   declareQueue(def: Partial<QueueDef> = {}): DeclareResult {
@@ -362,7 +472,13 @@ export class Broker {
       return { name, warnings };
     }
 
+    const maxQueues = isAvailable("broker.vhostLimits", this.version) ? (this.limits.maxQueues ?? null) : null;
+    if (maxQueues !== null && this.queues.size + this.streams.size >= maxQueues) {
+      // https://www.rabbitmq.com/docs/vhosts#limits
+      throw new AmqpError(ReplyCode.PRECONDITION_FAILED, `cannot declare queue '${name}': queue limit in vhost '/' (${maxQueues}) is reached`);
+    }
     const type = this.resolveType(full, warnings);
+    this.brokerEvent("queue.created", { name, durable: full.durable, auto_delete: full.autoDelete, exclusive: full.exclusive });
     if (type === "stream") {
       if (def.name === undefined || def.name === "") throw new AmqpError(ReplyCode.PRECONDITION_FAILED, "streams cannot be server-named");
       this.streams.set(name, new StreamQueue(full, this.resolveStreamSettings(full.arguments, warnings)));
@@ -628,7 +744,10 @@ export class Broker {
     const dup = this.bindings.some(
       (x) => x.source === b.source && x.destination === b.destination && x.destinationType === b.destinationType && x.routingKey === b.routingKey && sameJson(x.arguments, b.arguments),
     );
-    if (!dup) this.bindings.push(b);
+    if (!dup) {
+      this.bindings.push(b);
+      this.brokerEvent("binding.created", { source_name: b.source, destination_name: b.destination, destination_kind: b.destinationType, routing_key: b.routingKey });
+    }
   }
 
   unbind(binding: Omit<BindingDef, "arguments" | "destinationType"> & Partial<BindingDef>): void {
@@ -644,6 +763,7 @@ export class Broker {
     const q = this.requireQueue(queueName);
     const n = q.purge().length;
     this.emit({ type: "purged", time: this.now, queue: queueName, count: n });
+    this.checkAlarms();
     return n;
   }
 
@@ -656,19 +776,28 @@ export class Broker {
     }
     this.queues.delete(queueName);
     this.streams.delete(queueName);
+    this.brokerEvent("queue.deleted", { name: queueName });
   }
 
   // --------------------------------------------------------------- publish
 
   publish(exchangeName: string, routingKey: string, properties: MessageProperties = {}, opts: PublishOptions = {}): PublishOutcome {
+    const ex = exchangeName === "" ? undefined : this.exchanges.get(exchangeName);
     if (exchangeName !== "") {
-      const ex = this.exchanges.get(exchangeName);
       if (!ex) throw new AmqpError(ReplyCode.NOT_FOUND, `no exchange '${exchangeName}'`);
       if (ex.internal) throw new AmqpError(ReplyCode.ACCESS_REFUSED, `cannot publish to internal exchange '${exchangeName}'`);
     }
 
     parseExpiration(properties.expiration); // validate before anything happens
+    const size = opts.bodySize ?? opts.body?.length ?? 0;
+    const maxSize = effectiveMaxMessageSize(this.version, this.limits.maxMessageSize);
+    if (maxSize !== null && size > maxSize) {
+      // https://www.rabbitmq.com/docs/configure#config-items (max_message_size)
+      throw new AmqpError(ReplyCode.PRECONDITION_FAILED, `message size ${size} is larger than configured max size ${maxSize}`);
+    }
     const headers: Headers = { ...properties.headers };
+    const props: MessageProperties = { ...properties };
+    this.intercept(props, headers);
     const cc = stringList(headers["CC"]);
     const bcc = stringList(headers["BCC"]);
     delete headers["BCC"]; // sender-selected distribution: BCC never reaches consumers
@@ -678,16 +807,36 @@ export class Broker {
       id: this.nextMessageId++,
       exchange: exchangeName,
       routingKey,
-      properties: { ...properties, headers },
-      bodySize: opts.bodySize ?? opts.body?.length ?? 0,
+      properties: { ...props, headers },
+      bodySize: size,
       publishedAt: this.now,
       ...(opts.body !== undefined ? { body: opts.body } : {}),
     };
     this.emit({ type: "published", time: this.now, messageId: message.id, exchange: exchangeName, routingKey });
 
-    const r = route(this.topology(), exchangeName, routingKeys, headers);
+    // Delayed-message exchange: x-delay holds the message in the exchange; it is routed later
+    // and cannot be returned (mandatory has no effect). The publish is confirmed right away.
+    // https://github.com/rabbitmq/rabbitmq-delayed-message-exchange#performance-impact
+    const delay = ex?.type === "x-delayed-message" ? headers["x-delay"] : undefined;
+    if (typeof delay === "number" && delay > 0) {
+      const until = this.now + delay;
+      this.delayedPublishes.push({ until, exchange: exchangeName, routingKeys, message });
+      this.emit({ type: "delayed", time: this.now, messageId: message.id, exchange: exchangeName, until });
+      this.emit({ type: "confirmed", time: this.now, messageId: message.id, ack: true });
+      this.checkAlarms();
+      return { messageId: message.id, queues: [], returned: false, confirm: "ack" };
+    }
+    const outcome = this.routeMessage(message, exchangeName, routingKeys, opts.mandatory === true);
+    this.checkAlarms();
+    return outcome;
+  }
+
+  /** Routes a published message to its queues and dispatches; emits routing and confirm events. */
+  private routeMessage(message: Message, exchangeName: string, routingKeys: string[], mandatory: boolean): PublishOutcome {
+    const headers = message.properties.headers;
+    const r = route(this.topology(), exchangeName, routingKeys, headers, this.routeContext(message.properties));
     if (r.queues.length === 0) {
-      const returned = opts.mandatory === true;
+      const returned = mandatory;
       this.emit({ type: "unroutable", time: this.now, messageId: message.id, returned });
       this.emit({ type: "confirmed", time: this.now, messageId: message.id, ack: true });
       return { messageId: message.id, queues: [], returned, confirm: "ack" };
@@ -704,6 +853,113 @@ export class Broker {
     const confirm = anyRejected ? "nack" : "ack";
     this.emit({ type: "confirmed", time: this.now, messageId: message.id, ack: !anyRejected });
     return { messageId: message.id, queues: r.queues, returned: false, confirm };
+  }
+
+  private routeContext(properties: MessageProperties): RouteContext {
+    return { properties, random: (n) => this.rng.int(0, n - 1) };
+  }
+
+  /**
+   * Incoming message interceptors (4.2+): stamp the arrival time and the routing node.
+   * https://www.rabbitmq.com/docs/configure#message-interceptors
+   */
+  private intercept(props: MessageProperties, headers: Headers): void {
+    const i = this.interceptors;
+    if (i.timestamp === true) {
+      if (i.overwrite === true || headers["timestamp_in_ms"] === undefined) headers["timestamp_in_ms"] = this.now;
+      if (i.overwrite === true || props.timestamp === undefined) props.timestamp = Math.floor(this.now / 1000);
+    }
+    if (i.routingNode === true && (i.overwrite === true || headers["x-routed-by"] === undefined)) headers["x-routed-by"] = this.nodeName;
+  }
+
+  /** Releases messages whose delay is over (delayed-message exchange). */
+  private releaseDelayed(): void {
+    if (this.delayedPublishes.length === 0) return;
+    const due = this.delayedPublishes.filter((d) => d.until <= this.now);
+    if (due.length === 0) return;
+    this.delayedPublishes = this.delayedPublishes.filter((d) => d.until > this.now);
+    due.sort((a, b) => a.until - b.until);
+    for (const d of due) this.routeMessage(d.message, d.exchange, d.routingKeys, false);
+  }
+
+  /** Messages held by delayed-message exchanges. */
+  delayedCount(exchange?: string): number {
+    return exchange === undefined ? this.delayedPublishes.length : this.delayedPublishes.filter((d) => d.exchange === exchange).length;
+  }
+
+  /**
+   * Resource usage of the model: memory = bytes in classic and quorum queues (ready and
+   * unacknowledged) plus messages held by delayed exchanges; disk = persistent bytes in
+   * durable queues plus stream data. Real brokers count much more (connections, indexes,
+   * the runtime), so the budgets in a scenario are model values, not RabbitMQ settings.
+   */
+  resourceUsage(): Record<AlarmResource, number> {
+    let memory = 0;
+    let disk = 0;
+    for (const q of this.queues.values()) {
+      memory += q.readyBytes;
+      for (const qm of q.all()) disk += persistentBytes(qm, q.def.durable);
+    }
+    for (const c of this.consumers.values()) {
+      if (c.stream) continue;
+      for (const qm of c.unacked.values()) {
+        memory += qm.message.bodySize;
+        disk += persistentBytes(qm, this.queues.get(this.ownerQueue(c, qm))?.def.durable ?? false);
+      }
+    }
+    for (const d of this.delayedPublishes) memory += d.message.bodySize;
+    for (const st of this.streams.values()) disk += st.byteCount;
+    return { memory, disk };
+  }
+
+  /** True while a memory or disk alarm blocks publishing connections. */
+  get blocked(): boolean {
+    return this.alarms.size > 0;
+  }
+
+  /**
+   * Raises or clears the memory and disk alarms. While an alarm is active, RabbitMQ blocks
+   * every connection that publishes (connection.blocked); consumers keep going.
+   * https://www.rabbitmq.com/docs/alarms
+   */
+  checkAlarms(): void {
+    if (!isAvailable("broker.alarms", this.version)) return;
+    if ((this.limits.memoryLimit ?? null) === null && (this.limits.diskLimit ?? null) === null && this.alarms.size === 0) return;
+    const usage = this.resourceUsage();
+    const limits: Record<AlarmResource, number | null> = { memory: this.limits.memoryLimit ?? null, disk: this.limits.diskLimit ?? null };
+    for (const resource of ["memory", "disk"] as const) {
+      const limit = limits[resource];
+      const active = limit !== null && usage[resource] >= limit;
+      if (active === this.alarms.has(resource)) continue;
+      if (active) this.alarms.add(resource);
+      else this.alarms.delete(resource);
+      this.emit({ type: "alarm", time: this.now, resource, active, usage: usage[resource], limit: limit ?? 0 });
+    }
+  }
+
+  /**
+   * Event exchange plugin: publishes broker events (routing key = event name, details in
+   * headers) to amq.rabbitmq.event. Events raised while one is being published wait their turn.
+   * https://www.rabbitmq.com/docs/event-exchange
+   */
+  private brokerEvent(name: string, details: Headers): void {
+    if (!this.eventExchange) return;
+    this.pendingBrokerEvents.push({ name, headers: { ...details, vhost: "/", timestamp_in_ms: this.now } });
+    if (this.flushingBrokerEvents) return;
+    this.flushingBrokerEvents = true;
+    try {
+      for (let e = this.pendingBrokerEvents.shift(); e; e = this.pendingBrokerEvents.shift()) {
+        this.emit({ type: "broker-event", time: this.now, name: e.name });
+        const message: Message = {
+          id: this.nextMessageId++, exchange: EVENT_EXCHANGE, routingKey: e.name, bodySize: 0, publishedAt: this.now,
+          properties: { headers: e.headers, timestamp: Math.floor(this.now / 1000), deliveryMode: 1 },
+        };
+        this.emit({ type: "published", time: this.now, messageId: message.id, exchange: EVENT_EXCHANGE, routingKey: e.name });
+        this.routeMessage(message, EVENT_EXCHANGE, [e.name], false);
+      }
+    } finally {
+      this.flushingBrokerEvents = false;
+    }
   }
 
   /** Puts a message into a queue, applying TTL, priority, delay and overflow. Returns false if the queue refused it. */
@@ -791,7 +1047,9 @@ export class Broker {
       priority: isAvailable("consumer.priority", this.version) ? Math.trunc(opts.priority ?? 0) : 0,
       nextDeliveryTag: 1, unacked: new Map(), deliveredAt: new Map(), onDelivery: opts.onDelivery, stream: cursor,
     });
+    this.brokerEvent("consumer.created", { consumer_tag: tag, queue: queueName, ack_required: !(opts.autoAck ?? false), prefetch_count: opts.prefetch ?? 0 });
     this.dispatch(queueName);
+    this.checkAlarms();
     return tag;
   }
 
@@ -804,7 +1062,9 @@ export class Broker {
     this.consumers.delete(consumerTag);
     this.returnAll(c, "lost");
     if (this.activeConsumer.get(c.queue) === consumerTag) this.activeConsumer.delete(c.queue);
+    this.brokerEvent("consumer.deleted", { consumer_tag: consumerTag, queue: c.queue });
     this.dispatch(c.queue);
+    this.checkAlarms();
   }
 
   /** basic.get. Returns null if the queue is empty. */
@@ -826,6 +1086,7 @@ export class Broker {
       this.storeOffset(c, tag);
     }
     this.dispatchAll();
+    this.checkAlarms();
   }
 
   /** basic.nack. Without requeue the message is dead-lettered (or discarded). */
@@ -838,7 +1099,16 @@ export class Broker {
     this.settle(consumerTag, deliveryTag, false, requeue, "reject");
   }
 
-  private settle(consumerTag: string, deliveryTag: number, multiple: boolean, requeue: boolean, method: "nack" | "reject"): void {
+  /**
+   * AMQP 1.0 outcomes (4.0+): released returns the message without counting a failed delivery,
+   * modified with delivery-failed returns it and counts, rejected dead-letters it.
+   * https://www.rabbitmq.com/docs/amqp#outcomes
+   */
+  settleOutcome(consumerTag: string, deliveryTag: number, outcome: "released" | "modified" | "rejected"): void {
+    this.settle(consumerTag, deliveryTag, false, outcome !== "rejected", outcome);
+  }
+
+  private settle(consumerTag: string, deliveryTag: number, multiple: boolean, requeue: boolean, method: SettleMethod): void {
     const c = this.requireConsumer(consumerTag);
     const taken = this.takeUnacked(c, deliveryTag, multiple);
     for (const [tag, qm] of requeue ? taken.toReversed() : taken) {
@@ -852,16 +1122,18 @@ export class Broker {
       this.emit({ type: "nacked", time: this.now, messageId: qm.message.id, queue: qName, consumerTag, deliveryTag: tag, requeue, method });
       const q = this.queues.get(qName);
       if (!q) continue;
-      if (requeue) this.returnToQueue(q, qm, method);
+      if (requeue) this.returnToQueue(q, qm, method === "released" || method === "modified" || method === "nack" ? method : "reject");
       else this.deadLetter(q, qm, "rejected");
     }
     this.dispatchAll();
+    this.checkAlarms();
   }
 
   // ------------------------------------------------------------------ time
 
   /** Advances queue state to the current time. Call when the virtual clock advances. */
   tick(): void {
+    this.releaseDelayed();
     for (const q of this.queues.values()) {
       q.promoteDue(this.now);
       this.expireQueue(q.name, true);
@@ -869,6 +1141,7 @@ export class Broker {
     }
     this.checkConsumerTimeouts();
     this.dispatchAll();
+    this.checkAlarms();
   }
 
   /**
@@ -956,7 +1229,9 @@ export class Broker {
     qm.redelivered = true;
     if (q.type === "quorum") {
       qm.acquiredCount++;
-      const failed = !isAvailable("qq.acquiredCount", this.version) || cause === "reject" || cause === "lost";
+      // AMQP 1.0: released never counts as a failed delivery, modified (delivery-failed) always does.
+      const failed = cause === "released" ? false
+        : cause === "modified" || !isAvailable("qq.acquiredCount", this.version) || cause === "reject" || cause === "lost";
       if (failed) qm.deliveryCount++;
       const limit = q.settings.deliveryLimit;
       if (limit !== null && qm.deliveryCount > limit) {
@@ -1220,7 +1495,7 @@ export class Broker {
 
     const keys = q.settings.deadLetterRoutingKey !== null ? [q.settings.deadLetterRoutingKey] : originalKeys;
     const dead: Message = { ...msg, exchange: dlx, routingKey: keys[0]!, properties: props };
-    const r = route(this.topology(), dlx, keys, headers);
+    const r = route(this.topology(), dlx, keys, headers, this.routeContext(props));
 
     // Cycle protection: a message that returns to a queue it already died in is
     // dropped, unless a consumer rejected it somewhere along the way.
