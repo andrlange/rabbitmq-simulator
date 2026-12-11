@@ -2,11 +2,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LEARN_PARTS, type LearnChapter, learnChapters } from "../../data/learn";
+import { downloadJson, pickJsonFile } from "../../persistence/files";
+import { announce } from "../announce";
 import { usePrefs } from "../prefs";
 import { useHashPath } from "../useHashRoute";
 import { BlockView } from "./Blocks";
 import { Deck } from "./Deck";
-import { useLearnProgress } from "./progress";
+import { progressExport, useLearnProgress } from "./progress";
 import { Rich } from "./Rich";
 
 function useChapters(): LearnChapter[] {
@@ -52,6 +54,17 @@ function Overview({ chapters }: { chapters: LearnChapter[] }) {
   const { t } = useTranslation();
   const done = useLearnProgress((s) => s.done);
   const reset = useLearnProgress((s) => s.reset);
+  const quiz = useLearnProgress((s) => s.quiz);
+  const load = useLearnProgress((s) => s.load);
+  const [importError, setImportError] = useState(false);
+  const importFile = (): void => {
+    pickJsonFile().then((data) => {
+      if (data === null) return;
+      const ok = load(data);
+      setImportError(!ok);
+      announce(ok ? t("learn.imported") : t("learn.importFailed"));
+    }, () => { setImportError(true); announce(t("learn.importFailed")); });
+  };
   const firstOpen = chapters.find((c) => !done.includes(c.id)) ?? chapters[0];
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
@@ -67,6 +80,12 @@ function Overview({ chapters }: { chapters: LearnChapter[] }) {
           {firstOpen && <a className="ctl primary" href={`#/learn/${firstOpen.id}`}>{count === 0 ? t("learn.start") : t("learn.continue")}</a>}
           {count > 0 && <button type="button" className="ctl" onClick={reset}>{t("learn.reset")}</button>}
         </div>
+        <div className="ln-meta">
+          <button type="button" className="ctl" onClick={() => downloadJson("learning-progress.json", progressExport(done, quiz))}>{t("learn.export")}</button>
+          <button type="button" className="ctl" onClick={importFile}>{t("learn.import")}</button>
+          <span className="ln-hint">{t("learn.exportHint")}</span>
+        </div>
+        {importError && <p className="ln-error" role="alert">{t("learn.importFailed")}</p>}
       </header>
       {LEARN_PARTS.map((part) => {
         const list = chapters.filter((c) => c.part === part);

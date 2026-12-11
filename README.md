@@ -1,5 +1,9 @@
 # RabbitMQ Simulator
 
+<p align="center">
+  <img src="assets/rmq-sim.png" width="50%" alt="The simulator in dark mode: a producer publishes to a quorum queue with a delivery limit; poison messages are dead-lettered through a fanout exchange into a parking-lot queue, while the event trace and the producer inspector are open.">
+</p>
+
 A visual simulator for RabbitMQ message flows that runs entirely in the browser.
 Use it to plan topologies, test routing and failure handling, and train teams.
 It covers queues and streams for every RabbitMQ minor version from 3.5 to 4.4.
@@ -77,8 +81,8 @@ npm run build:single
 open dist-single/index.html   # or double-click the file
 ```
 
-`dist-single/index.html` is self-contained: scripts, styles, fonts and the
-third-party license texts are all embedded. Settings are stored in the browser.
+`dist-single/index.html` is self-contained: scripts, styles, fonts, the simulation worker
+and the third-party license texts are all embedded. Settings are stored in the browser.
 
 ### Container
 
@@ -97,6 +101,45 @@ user (65532) on port 8080, works with a read-only root filesystem and sends stri
 security headers (CSP with `connect-src 'none'`: the app makes no network requests).
 Docker Hardened Images (`dhi.io/node`, `dhi.io/nginx`) work as drop-in alternatives
 through `--build-arg NODE_IMAGE=…` and `--build-arg RUNTIME_IMAGE=…`.
+
+### Embedding in a portal
+
+Portals that serve the app themselves can take the self-contained single file from the
+image. Its path is a stable interface and stays the same across versions:
+
+| Path in the image | Contents |
+|---|---|
+| `/opt/rabbitmq-simulator/rabbitmq-simulator.html` | the whole app in one file |
+| `/opt/rabbitmq-simulator/LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.txt` | licences to ship next to it |
+| `/usr/share/nginx/html/` | the multi-file build nginx serves |
+
+```sh
+id=$(docker create andrlange/rabbitmq-simulator:<version>)
+docker cp "$id:/opt/rabbitmq-simulator" ./rabbitmq-simulator && docker rm "$id"
+```
+
+Every `index.html` names its version in `<meta name="rabbitmq-simulator-version" content="…">`.
+All paths are relative and routing uses the URL fragment, so the app runs under any
+path prefix. The single file also runs under `Content-Security-Policy: sandbox allow-scripts`
+(an opaque origin, tested in Chrome). The multi-file build does not, because browsers load
+module scripts with CORS. In such a sandbox the browser offers no storage: scenarios,
+settings and learning progress live in memory, and the app tells users to export what
+they want to keep. Exports are downloads, which the sandbox blocks unless it includes
+`allow-downloads`. Imports work either way.
+
+### Air-gapped
+
+The app never touches the network. To build and run it without internet access, create
+an offline bundle on a connected machine:
+
+```sh
+npm run airgap:bundle                        # linux/amd64; PLATFORM=linux/arm64 for arm64
+```
+
+The bundle holds the single file, the container image, the pinned base images, an npm
+cache for Linux x64/arm64, the source, an SBOM and checksums. Its README explains how
+to run the image or rebuild it with `docker build --network=none`. See
+[docs/airgap.md](docs/airgap.md).
 
 ## Development
 

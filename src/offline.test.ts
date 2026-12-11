@@ -1,0 +1,58 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * The app must run air-gapped: it never loads anything from the network (no CDN, web
+ * fonts, analytics or update checks). The container CSP enforces this at runtime
+ * (connect-src 'none'); these tests keep the source honest so the single file and
+ * sandboxed portal embeddings behave the same.
+ */
+
+const ROOT = new URL("..", import.meta.url).pathname;
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter((e) => e.isFile() && /\.(ts|tsx|css|json|html)$/.test(e.name) && !e.name.endsWith(".test.ts"))
+    .map((e) => join(e.parentPath, e.name));
+}
+
+const FILES = [...sourceFiles(join(ROOT, "src")), join(ROOT, "index.html")];
+
+/** Hosts that may appear: links the user opens on purpose, and the SVG namespace. */
+const ALLOWED_HOSTS = new Set(["www.rabbitmq.com", "www.w3.org"]);
+
+describe("air-gapped runtime", () => {
+  it("uses no network APIs", () => {
+    const api = /\b(fetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts\(|navigator\.serviceWorker)/;
+    const hits = FILES.filter((f) => api.test(readFileSync(f, "utf8"))).map((f) => f.slice(ROOT.length));
+    expect(hits).toEqual([]);
+  });
+
+  it("references no external hosts except documentation links", () => {
+    const hosts = new Set<string>();
+    for (const f of FILES) {
+      for (const m of readFileSync(f, "utf8").matchAll(/https?:\/\/([a-zA-Z0-9.-]+)/g)) hosts.add(m[1] ?? "");
+    }
+    expect([...hosts].filter((h) => !ALLOWED_HOSTS.has(h))).toEqual([]);
+  });
+
+  it("loads no stylesheet, script, font or image by URL", () => {
+    const load = /(@import\s|url\(\s*["']?https?:|<(script|link|img)[^>]+(src|href)=["']https?:)/;
+    const hits = FILES.filter((f) => load.test(readFileSync(f, "utf8"))).map((f) => f.slice(ROOT.length));
+    expect(hits).toEqual([]);
+  });
+});
+
+describe("container interface", () => {
+  // Portals fetch the single file from this path; keep it stable across versions.
+  it("ships the single file and its licences at /opt/rabbitmq-simulator/", () => {
+    const dockerfile = readFileSync(join(ROOT, "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("/app/dist-single/index.html /opt/rabbitmq-simulator/rabbitmq-simulator.html");
+    expect(dockerfile).toMatch(/THIRD_PARTY_NOTICES\.txt \/app\/LICENSE \/app\/NOTICE \/opt\/rabbitmq-simulator\//);
+  });
+
+  it("needs no frontend image from a registry", () => {
+    expect(readFileSync(join(ROOT, "Dockerfile"), "utf8")).not.toMatch(/^#\s*syntax=/m);
+  });
+});

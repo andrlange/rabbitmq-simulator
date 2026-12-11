@@ -1,4 +1,5 @@
-# syntax=docker/dockerfile:1
+# Needs BuildKit (Docker 23+). No `# syntax=` line on purpose: the built-in frontend
+# supports everything used here, and an air-gapped build cannot pull a frontend image.
 #
 # Minimal, non-root, distroless image serving the static build with nginx.
 # Base images are Chainguard images (near-zero known CVEs, rebuilt daily, signed,
@@ -9,13 +10,26 @@
 ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:6343a57e738df25e8cba517b3683c9c1371e0d35e0df029b1570f0c5690b125b
 ARG RUNTIME_IMAGE=cgr.dev/chainguard/nginx:latest@sha256:faf8c04a996ab78cbdb2a94afbf5ab8c7c3eeaba04a250bf6cd32ddcc4576af5
 
+# ---- npm cache ------------------------------------------------------------------
+# Empty by default: npm ci downloads from the registry. For an air-gapped build, pass a
+# filled cache (from `npm run airgap:bundle`) and cut the network:
+#   docker build --network=none --build-context npm-cache=./npm-cache .
+FROM scratch AS npm-cache
+
 # ---- build stage --------------------------------------------------------------
-FROM ${NODE_IMAGE} AS build
+# The static build does not depend on the target platform: run it natively.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
 WORKDIR /app
 COPY --chown=65532:65532 package.json package-lock.json .npmrc ./
-RUN npm ci --ignore-scripts --no-audit --no-fund
+# The bind mount is read-only and root-owned: copy it to a cache the build user can write.
+RUN --mount=type=bind,from=npm-cache,target=/npm-cache \
+    mkdir -p /tmp/npm-cache && cp -R /npm-cache/. /tmp/npm-cache/ && \
+    npm ci --ignore-scripts --no-audit --no-fund --prefer-offline --cache /tmp/npm-cache && \
+    rm -rf /tmp/npm-cache
 COPY --chown=65532:65532 . .
-RUN npm run check && npm run build && find dist -name "*.map" -delete
+# Two outputs: dist/ for nginx, and the self-contained single file for portals that embed
+# the app under a sandbox CSP (opaque origin: module scripts and storage are unavailable).
+RUN npm run check && npm run build && npx vite build --mode single && find dist -name "*.map" -delete
 
 # ---- runtime stage ------------------------------------------------------------
 FROM ${RUNTIME_IMAGE}
@@ -35,6 +49,10 @@ LABEL org.opencontainers.image.title="RabbitMQ Simulator" \
 COPY deploy/nginx.conf /etc/nginx/nginx.conf
 COPY deploy/security-headers.conf /etc/nginx/security-headers.conf
 COPY --from=build /app/dist /usr/share/nginx/html
+# Stable interface for portals (keep the path across versions): the self-contained single file
+# with its licences, outside the web root. Extract with `docker create` + `docker cp` (see README).
+COPY --from=build /app/dist-single/index.html /opt/rabbitmq-simulator/rabbitmq-simulator.html
+COPY --from=build /app/dist/THIRD_PARTY_NOTICES.txt /app/LICENSE /app/NOTICE /opt/rabbitmq-simulator/
 USER 65532:65532
 EXPOSE 8080
 # Distroless image: no shell or curl inside, so no in-container health check.

@@ -1,8 +1,29 @@
-import { defineConfig } from "vite";
+import { readFileSync } from "node:fs";
+import { type Plugin, defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { licensesPlugin } from "./build/licenses.ts";
 import { NOTICE_HEADER } from "./build/notice-header.ts";
+
+function packageVersion(): string {
+  const pkg: unknown = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+  const v = typeof pkg === "object" && pkg !== null && "version" in pkg ? pkg.version : undefined;
+  if (typeof v !== "string") throw new Error("package.json has no version");
+  return v;
+}
+
+const APP_VERSION = packageVersion();
+
+/**
+ * Machine-readable version in every index.html. Portals that embed the single file
+ * compare it with the version they expect: <meta name="rabbitmq-simulator-version" content="x.y.z">.
+ */
+function versionMeta(): Plugin {
+  return {
+    name: "rmqsim-version-meta",
+    transformIndexHtml: () => [{ tag: "meta", attrs: { name: "rabbitmq-simulator-version", content: APP_VERSION }, injectTo: "head" }],
+  };
+}
 
 // Two build targets:
 //   default  -> dist/         multi-file build for the container / static hosting
@@ -13,6 +34,7 @@ export default defineConfig(({ mode }) => {
     base: "./",
     plugins: [
       react(),
+      versionMeta(),
       ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : []),
       licensesPlugin({ header: NOTICE_HEADER, embedInHtml: single }),
     ],
@@ -31,6 +53,7 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
+    define: { RMQSIM_VERSION: JSON.stringify(APP_VERSION) },
     worker: { format: "iife" },
   };
 });

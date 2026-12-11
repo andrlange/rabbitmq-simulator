@@ -8,3 +8,5 @@ coverage
 *.sbom.json
 .env
 .env.*
+assets
+airgap

@@ -71,6 +71,14 @@ Add a dependency only when it is needed now (CVE surface). Prefer platform APIs.
 2. **`npm run build`** → `dist/`: normal multi-file build for the container / static hosting
    (PWA via `vite-plugin-pwa` later).
 
+**Air-gapped and embedded** (check on every change)
+- The single file must keep working under `Content-Security-Policy: sandbox allow-scripts`
+  (opaque origin: no storage, no module scripts by URL). Portals take it from the stable path
+  `/opt/rabbitmq-simulator/rabbitmq-simulator.html` in the image (never move it) and read
+  `<meta name="rabbitmq-simulator-version">`. `src/offline.test.ts` guards both.
+- `npm run airgap:bundle` builds the offline bundle (docs/airgap.md); the Dockerfile builds with
+  `--network=none` from a vendored npm cache. No `# syntax=` line in the Dockerfile.
+
 **`file://` pitfalls** (check on every change)
 - No `fetch()` of local files, no dynamic imports of external chunks in the single build.
 - IndexedDB under `file://` depends on the browser (Safari/Firefox partly restricted): probe
@@ -334,6 +342,7 @@ npm run security         # npm audit + trivy fs
 npm run deps:outdated    # list outdated dependencies
 npm run deps:update      # update everything (3-day cooldown; --cooldown=0 for security fixes)
 npm run container:build  # OCI image with SBOM/provenance + trivy image scan
+npm run airgap:bundle    # offline bundle: single file, images, npm cache, source, SBOM
 ```
 
 ## 11. Conventions

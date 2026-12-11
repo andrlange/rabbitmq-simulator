@@ -189,3 +189,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ln-main * { scroll-behavior: auto; }
 }
+
+/* Progress export / import */
+.ln-hint { color: var(--ink-2); }
+.ln-error { color: var(--danger); margin: 0.5rem 0 0; }

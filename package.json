@@ -21,7 +21,8 @@
     "security": "npm audit --audit-level=low && trivy fs --scanners vuln,secret,misconfig --exit-code 1 --skip-dirs node_modules .",
     "deps:outdated": "npm outdated",
     "deps:update": "node scripts/update-deps.mjs",
-    "container:build": "sh scripts/container-build.sh"
+    "container:build": "sh scripts/container-build.sh",
+    "airgap:bundle": "sh scripts/airgap-bundle.sh"
   },
   "dependencies": {
     "@fontsource/atkinson-hyperlegible-mono": "5.3.1",
