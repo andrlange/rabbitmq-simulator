@@ -7,7 +7,7 @@ import {
   type AlarmResource, type BrokerEvent, Broker, type DeclareWarning, type Delivery, DIRECT_REPLY_TO, EVENT_EXCHANGE, type QueueDeleteReason, type StreamConsumeOptions,
 } from "./broker";
 import { featureStatus, isAvailable } from "./features";
-import { AmqpError, type BindingDef, type HeaderValue, type MessageProperties } from "./model";
+import { AmqpError, type Arguments, type BindingDef, type HeaderValue, type MessageProperties } from "./model";
 import type { OffsetSpec, StreamQueue } from "./queues/stream";
 import type { QueuedMessage } from "./queues/queue";
 import { Rng } from "./rng";
@@ -66,7 +66,8 @@ export type TraceType =
   | "node-state" | "partition" | "leader-lost" | "leader-elected" | "quorum-lost" | "mirror-promoted" | "mirror-added"
   | "member-added" | "member-removed" | "node-restarted" | "messages-lost" | "queue-unavailable"
   | "client-disconnected" | "client-reconnected" | "consumer-waiting" | "rpc-reply" | "rpc-received"
-  | "queue-deleted" | "queue-redeclared" | "tx-committed" | "tx-rolled-back";
+  | "queue-deleted" | "queue-redeclared" | "tx-committed" | "tx-rolled-back"
+  | "deferred" | "deferral-claimed" | "deferral-expired" | "history-replayed";
 
 export interface TraceEvent {
   seq: number;
@@ -133,6 +134,8 @@ export interface QueueView {
   ready: number;
   /** Messages held back by delayed retry or delivery time. */
   delayed: number;
+  /** Deferred messages waiting for a claim or their deadline (quorum 4.4). */
+  deferred: number;
   /** Dead letters waiting for their target (at-least-once). */
   pendingDeadLetters: number;
   /** Effective delivery limit, or null. */
@@ -196,11 +199,14 @@ export interface ConsumerView {
   subscriptionReady: number;
 }
 
+/** Why a queue of the scenario does not exist right now. */
+export type QueueAbsence = QueueDeleteReason | "not-declared";
+
 export interface SimState {
   time: number;
   queues: Record<string, QueueView>;
-  /** Queues the broker deleted by itself (x-expires, auto-delete, exclusive), by queue id. */
-  deletedQueues: Record<string, QueueDeleteReason>;
+  /** Queues that do not exist right now, by queue id: deleted by the broker, or not declared yet. */
+  deletedQueues: Record<string, QueueAbsence>;
   producers: Record<string, ProducerView>;
   consumers: Record<string, ConsumerView>;
   /** Messages routed through each binding. */
@@ -317,6 +323,8 @@ export interface LinkView {
 
 /** Time a client waits before it reconnects after losing its node, in ms. */
 const RECONNECT_MS = 3000;
+/** mqtt.max_session_expiry_interval_seconds default. */
+const MAX_SESSION_EXPIRY_SEC = 86400;
 /** Connection that declares the topology (never closes). */
 const DECLARING_CONNECTION = "declarer";
 
@@ -347,7 +355,7 @@ export function mqttSubscriptionQueue(clientId: string, qos: 0 | 1): string {
 
 type QueueCounters = Omit<
   QueueView,
-  "name" | "type" | "streams" | "ready" | "delayed" | "pendingDeadLetters" | "deliveryLimit" | "activeConsumer" | "unacked" | "readyBytes" | "messages"
+  "name" | "type" | "streams" | "ready" | "delayed" | "deferred" | "pendingDeadLetters" | "deliveryLimit" | "activeConsumer" | "unacked" | "readyBytes" | "messages"
 >;
 
 function bindingKey(source: string, destinationType: string, destination: string, routingKey: string, args: unknown): string {
@@ -378,7 +386,7 @@ export class Simulation {
   private readonly bindingHits = new Map<string, number>();
   private readonly queueCounters = new Map<string, QueueCounters>();
   /** Queues the broker deleted by itself, by queue id. */
-  private deleted: Record<string, QueueDeleteReason> = {};
+  private deleted: Record<string, QueueAbsence> = {};
   private readonly producers = new Map<string, ProducerRt>();
   private readonly consumers = new Map<string, ConsumerRt>();
   private readonly links = new Map<string, LinkRt>();
@@ -447,11 +455,21 @@ export class Simulation {
   }
 
   /** The client's protocol must exist in the selected version. */
-  private protocolOk(id: string, protocol: ClientProtocol): boolean {
+  private protocolOk(id: string, protocol: ClientProtocol, webSocket = false): boolean {
+    const v = this.scenario.rabbitmqVersion;
     const f = protocolFeature(protocol);
-    if (f === null || isAvailable(f, this.scenario.rabbitmqVersion)) return true;
-    this.issue(id, "error", "protocol.unavailable", { protocol });
-    return false;
+    if (f !== null && !isAvailable(f, v)) {
+      this.issue(id, "error", "protocol.unavailable", { protocol });
+      return false;
+    }
+    // Web-MQTT and Web-STOMP carry the same protocol over WebSocket; only the plugin must exist.
+    // https://www.rabbitmq.com/docs/web-mqtt, https://www.rabbitmq.com/docs/web-stomp
+    const web = !webSocket ? null : isMqtt(protocol) ? "plugin.webMqtt" : protocol === "stomp" ? "plugin.webStomp" : null;
+    if (web !== null && !isAvailable(web, v)) {
+      this.issue(id, "error", "protocol.unavailable", { protocol: isMqtt(protocol) ? "Web-MQTT" : "Web-STOMP" });
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -469,11 +487,19 @@ export class Simulation {
     }
     const name = mqttSubscriptionQueue(spec.name, spec.mqttQos);
     const quorum = spec.mqttQos === 1 && this.scenario.broker.mqttDurableQueueType === "quorum" && isAvailable("protocol.mqttQuorum", this.scenario.rabbitmqVersion);
+    const args: Arguments = quorum ? { "x-queue-type": "quorum" } : {};
+    // MQTT 5 session expiry becomes the queue TTL, capped by mqtt.max_session_expiry_interval_seconds (1 day).
+    // https://www.rabbitmq.com/docs/mqtt#session-expiry
+    if (spec.protocol === "mqtt5" && spec.sessionExpirySec !== null) args["x-expires"] = Math.min(spec.sessionExpirySec, MAX_SESSION_EXPIRY_SEC) * 1000;
     try {
-      this.broker.declareQueue({
-        name, durable: spec.mqttQos === 1, autoDelete: spec.mqttQos === 0, arguments: quorum ? { "x-queue-type": "quorum" } : {},
-      });
+      this.broker.declareQueue({ name, durable: spec.mqttQos === 1, autoDelete: spec.mqttQos === 0, arguments: args });
       for (const f of spec.topicFilters.length > 0 ? spec.topicFilters : ["#"]) {
+        // RabbitMQ does not support MQTT 5 shared subscriptions; the SUBACK reports a failure.
+        // https://www.rabbitmq.com/docs/mqtt#limitations
+        if (f.startsWith("$share/")) {
+          this.issue(spec.id, "error", "protocol.mqttSharedUnsupported", { filter: f });
+          continue;
+        }
         this.broker.bind({ source, destination: name, routingKey: mqttToRoutingKey(f, true) });
       }
     } catch (e) {
@@ -668,6 +694,14 @@ export class Simulation {
       if (q.deadLetterExchange !== null && q.deadLetterExchange !== DEFAULT_EXCHANGE_ID && !exchangeName.has(q.deadLetterExchange)) {
         this.issue(q.id, "warning", "dlx.missing");
       }
+      // A client that is not running has not declared its exclusive queue yet.
+      const owner = q.exclusive ? s.clients.consumers.find((c) => c.queue === q.id) : undefined;
+      if (owner !== undefined && !owner.active) {
+        this.deleted[q.id] = "not-declared";
+        this.queueNames.set(q.id, q.name);
+        this.queueCounters.set(q.id, { enqueued: 0, delivered: 0, acked: 0, deadLettered: 0, dropped: 0, rejectedPublish: 0 });
+        continue;
+      }
       try {
         const r = this.declareQueueSpec(q, this.ownerOf(q));
         this.warnings(q.id, r.warnings);
@@ -682,6 +716,7 @@ export class Simulation {
     this.placeQueues();
 
     for (const b of s.topology.bindings) {
+      if (b.destination in this.deleted) continue;
       const source = exchangeName.get(b.source);
       const destQueue = this.queueNames.get(b.destination);
       const destExchange = exchangeName.get(b.destination);
@@ -714,7 +749,7 @@ export class Simulation {
       };
       this.clientNode.set(spec.id, this.homeNode(spec.node));
       this.consumers.set(spec.id, rt);
-      if (!linked || !this.protocolOk(spec.id, spec.protocol)) { rt.queueName = null; continue; }
+      if (!linked || !this.protocolOk(spec.id, spec.protocol, spec.webSocket)) { rt.queueName = null; continue; }
       if (spec.protocol === "stream" && !rt.stream) {
         this.issue(spec.id, "error", "protocol.streamOnly");
         rt.queueName = null;
@@ -743,7 +778,7 @@ export class Simulation {
       else if (spec.exchange !== null) exchange = exchangeName.get(spec.exchange) ?? null;
       if (spec.exchange === null) this.issue(spec.id, "warning", "producer.notConnected");
       const superSpec = s.topology.queues.find((q) => q.id === spec.exchange && q.type === "super-stream");
-      if (exchange !== null && !this.protocolOk(spec.id, spec.protocol)) exchange = null;
+      if (exchange !== null && !this.protocolOk(spec.id, spec.protocol, spec.webSocket)) exchange = null;
       if (exchange !== null && isMqtt(spec.protocol) && s.topology.exchanges.find((x) => x.id === spec.exchange)?.type !== "topic") {
         // https://www.rabbitmq.com/docs/mqtt#how-it-works
         this.issue(spec.id, "error", "protocol.mqttNeedsTopic");
@@ -902,7 +937,8 @@ export class Simulation {
     const props: MessageProperties = { deliveryMode: persistent ? 2 : 1 };
     if (Object.keys(spec.headers).length > 0) props.headers = { ...spec.headers };
     if (spec.priority !== null) props.priority = spec.priority;
-    if (spec.expiration !== null) props.expiration = String(spec.expiration);
+    // MQTT 3.1.1 has no message expiry; MQTT 5's expiry interval becomes the per-message TTL.
+    if (spec.expiration !== null && spec.protocol !== "mqtt311") props.expiration = String(spec.expiration);
     if (spec.delayMs !== null) {
       // Delayed-message exchange: x-delay (ms); quorum queues 4.4+: x-opt-delivery-time (absolute).
       props.headers = p.delayedExchange
@@ -999,12 +1035,13 @@ export class Simulation {
 
   private metadataStore: "mnesia" | "khepri" = "mnesia";
 
-  /** Places every declared queue: one replica set per queue (per partition for super streams). */
-  private placeQueues(): void {
+  /** Places every declared queue (or just `only`): one replica set per queue (per partition for super streams). */
+  private placeQueues(only?: string): void {
     const cluster = this.cluster;
     if (!cluster) return;
     const v = this.scenario.rabbitmqVersion;
     for (const q of this.scenario.topology.queues) {
+      if ((only !== undefined && q.id !== only) || q.id in this.deleted) continue;
       const names = this.superPartitions.get(q.id) ?? (this.queueNames.has(q.id) ? [this.queueNames.get(q.id) ?? ""] : []);
       const kind: ReplicaKind = q.type === "quorum" ? "quorum"
         : q.type === "stream" || q.type === "super-stream" ? "stream"
@@ -1045,7 +1082,7 @@ export class Simulation {
       this.queueNames.set(queueId, r.name);
       this.queueIdByName.set(r.name, queueId);
       for (const c of this.consumers.values()) if (c.spec.queue === queueId && c.queueName !== null) c.queueName = r.name;
-      this.placeQueues();
+      this.placeQueues(queueId);
       for (const b of this.scenario.topology.bindings) {
         if (b.destination !== queueId) continue;
         const source = this.scenario.topology.exchanges.find((x) => x.id === b.source)?.name;
@@ -1286,6 +1323,13 @@ export class Simulation {
   private startConsumer(c: ConsumerRt): void {
     if (c.queueName === null) return;
     if (c.spec.queue !== null) this.redeclare(c.spec.queue, c.spec.id);
+    // An MQTT client subscribes again when its subscription queue is gone (QoS 0, session expiry).
+    if (c.subscription !== null && this.broker.queue(c.subscription) === undefined) {
+      const name = this.subscribe(c.spec, new Map(this.scenario.topology.exchanges.map((x) => [x.id, x.name])));
+      if (name === null) return;
+      c.queueName = name;
+      c.subscription = name;
+    }
     const targets = (c.subscription === null && c.spec.queue !== null ? this.superPartitions.get(c.spec.queue) : undefined) ?? [c.queueName];
     this.record("consumer-started", null, { consumer: c.spec.name, queue: c.queueName });
     for (const [i, queue] of targets.entries()) {
@@ -1379,12 +1423,30 @@ export class Simulation {
         this.broker.ack(d.consumerTag, d.deliveryTag);
         this.sendReply(c, d);
       }
+      else if (c.spec.protocol === "amqp10" && action === "defer") this.deferMessage(c, d);
       else if (c.spec.protocol === "amqp10") this.broker.settleOutcome(d.consumerTag, d.deliveryTag, action === "released" || action === "modified" ? action : action === "reject" ? "rejected" : "released");
       else if (action === "reject" || action === "reject-requeue") this.broker.reject(d.consumerTag, d.deliveryTag, action === "reject-requeue");
       else this.broker.nack(d.consumerTag, d.deliveryTag, { requeue: true });
     }
     this.processNext(c);
     this.afterEvent();
+  }
+
+  /**
+   * Defers a message under its message id as token; the consumer claims it later (the
+   * related work is ready) or the deadline makes it available to every consumer again.
+   * https://www.rabbitmq.com/docs/quorum-queues#deferred-messages
+   */
+  private deferMessage(c: ConsumerRt, d: Delivery): void {
+    const token = d.message.properties.messageId ?? `msg-${d.message.id}`;
+    const deferred = this.broker.defer(d.consumerTag, d.deliveryTag, token, this.scheduler.now + c.spec.deferMs);
+    const after = c.spec.claimAfterMs;
+    if (!deferred || after === null || after >= c.spec.deferMs) return;
+    this.scheduler.after(after, () => {
+      const tag = c.tags[0];
+      if (tag !== undefined) this.broker.claimDeferred(tag, [token]);
+      this.afterEvent();
+    });
   }
 
   /**
@@ -1582,6 +1644,18 @@ export class Simulation {
         break;
       case "reply-delivered":
         break;
+      case "history-replayed":
+        this.record("history-replayed", null, { exchange: e.exchange, queue: e.queue, count: e.count });
+        break;
+      case "deferred":
+        this.record("deferred", e.messageId, { queue: e.queue, token: e.token, until: e.until });
+        break;
+      case "deferral-claimed":
+        this.record("deferral-claimed", e.messageId, { queue: e.queue, token: e.token });
+        break;
+      case "deferral-expired":
+        this.record("deferral-expired", e.messageId, { queue: e.queue, token: e.token });
+        break;
       case "queue-deleted": {
         const id = this.queueIdByName.get(e.queue);
         if (id !== undefined) this.deleted[id] = e.reason;
@@ -1748,7 +1822,7 @@ export class Simulation {
           : [];
         queues[id] = {
           name, type: parts !== undefined ? "super-stream" : "stream", streams: streams.map((x) => this.streamView(x)),
-          ready: streams.reduce((n, x) => n + x.messageCount, 0), delayed: 0, pendingDeadLetters: 0, deliveryLimit: null, activeConsumer: null,
+          ready: streams.reduce((n, x) => n + x.messageCount, 0), delayed: 0, deferred: 0, pendingDeadLetters: 0, deliveryLimit: null, activeConsumer: null,
           unacked, readyBytes: streams.reduce((n, x) => n + x.byteCount, 0), ...c, messages: tail,
         };
         continue;
@@ -1757,7 +1831,7 @@ export class Simulation {
       if (!q) continue;
       const active = this.broker.activeConsumerOf(name);
       queues[id] = {
-        name, type: q.type, streams: [], ready: q.readyCount, delayed: q.delayedCount, pendingDeadLetters: q.pendingDeadLetters.length,
+        name, type: q.type, streams: [], ready: q.readyCount, delayed: q.delayedCount - q.deferredCount, deferred: q.deferredCount, pendingDeadLetters: q.pendingDeadLetters.length,
         deliveryLimit: q.settings.deliveryLimit, activeConsumer: active === null ? null : (this.consumerByTag.get(active)?.spec.id ?? null),
         unacked: this.broker.unackedCount(name), readyBytes: q.readyBytes, ...c,
         messages: q.list(MESSAGE_VIEW_LIMIT).map((qm) => Simulation.messageView(qm, null)),

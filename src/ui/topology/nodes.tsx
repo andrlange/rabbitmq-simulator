@@ -234,6 +234,7 @@ export function QueueNode({ id, selected }: NodeProps<TopoNode>) {
         <span>{t("queue.readyN", { n: f.num(ready) })}</span>
         <span>{t("queue.unackedN", { n: f.num(unacked) })}</span>
         {delayed > 0 && <span>{t("queue.delayedN", { n: f.num(delayed) })}</span>}
+        {(view?.deferred ?? 0) > 0 && <span>{t("queue.deferredN", { n: f.num(view?.deferred ?? 0) })}</span>}
       </div>
       {badges.length > 0 && <div className="n-badges">{badges.map((b) => <span key={b}>{b}</span>)}</div>}
       {deleted !== undefined && <span className="node-place bad">{t(`queue.deleted.${deleted}`)}</span>}

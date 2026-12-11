@@ -188,7 +188,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [x] Single active consumer (≥3.8; consumer priority from 4.0), consumer priority (`x-priority`)
 - [x] Priorities: 2 levels (4.0–4.2), 32 strict levels (≥4.3)
 - [x] Delayed retries (≥4.3), consumer timeout (global default; argument ≥4.3), delayed messages (≥4.4)
-- [ ] Deferred messages (≥4.4)
+- [x] Deferred messages (≥4.4)
 - [x] Side-by-side comparison classic vs. quorum for the same topology (demo)
 - [x] Info button (i) with a short explanation for every component and option; "Align" canvas action
 - [x] Capsule animation follows each message hop by hop (publish, routing, delivery), never two hops at once
@@ -210,11 +210,11 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [x] Client protocol profiles: AMQP 0-9-1, AMQP 1.0 (≥4.0; outcomes released/modified/rejected, no
   mandatory), MQTT 3.1.1/5 (MQTT 5 ≥3.13; topic translation, QoS 0/1, subscription queues on a topic
   exchange, `mqtt.durable_queue_type` quorum ≥3.10), STOMP (destinations shown), stream protocol (≥3.9)
-- [ ] Web-MQTT/Web-STOMP (same semantics as MQTT/STOMP; transport only), MQTT 5 extras (message expiry,
-  shared subscriptions), AMQP 1.0 filter expressions (≥4.1)
+- [x] Web-MQTT/Web-STOMP (same semantics as MQTT/STOMP; transport only), MQTT 5 extras (message expiry,
+  session expiry; shared subscriptions are refused because RabbitMQ does not support them)
 - [x] Exchange plugins: consistent-hash (weights, hash-header/property), local-random (≥4.0),
   delayed-message (community, deprecated ≥4.3; held messages), event exchange
-- [ ] Recent history exchange
+- [x] Recent history exchange
 - [x] Shovel (dynamic; ack modes, delete-after) and federation (exchange with max-hops, queue), modelled inside
   one vhost; `definitions.json` import/export as parameters and policies
 - [ ] Links between simulated clusters (needs M5)

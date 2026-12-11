@@ -40,11 +40,25 @@ import { buildEdges } from "./graph";
 import { EffectiveArgumentsSection, PoliciesSection } from "./Policies";
 import { useProblems } from "./problems";
 
+/** MQTT or STOMP over WebSocket (Web-MQTT, Web-STOMP plugins). */
+function WebSocketField({ protocol, checked, version, onChange }: { protocol: ClientProtocol; checked: boolean; version: Scenario["rabbitmqVersion"]; onChange: (v: boolean) => void }) {
+  const { t } = useTranslation();
+  if (!isMqtt(protocol) && protocol !== "stomp") return null;
+  const gate = gateReason(t, isMqtt(protocol) ? "plugin.webMqtt" : "plugin.webStomp", version);
+  return (
+    <CheckField
+      label={t(isMqtt(protocol) ? "insp.webMqtt" : "insp.webStomp")} info="webSocket" checked={checked} disabled={gate !== null && !checked}
+      hint={gate ?? t("insp.webSocketHint")} onChange={onChange}
+    />
+  );
+}
+
 /** Why an exchange type cannot be declared in this version (plugin types), or null. */
 function exchangeTypeGate(t: TFunction, type: ExchangeType, v: Scenario["rabbitmqVersion"]): string | null {
   if (type === "x-local-random") return gateReason(t, "exchange.localRandom", v);
   if (type === "x-consistent-hash") return gateReason(t, "plugin.consistentHash", v);
   if (type === "x-delayed-message") return gateReason(t, "plugin.delayedMessage", v);
+  if (type === "x-recent-history") return gateReason(t, "plugin.recentHistory", v);
   return null;
 }
 
@@ -172,6 +186,12 @@ function ExchangeInspector({ x, s }: { x: ExchangeSpec; s: Scenario }) {
         />
         {x.type === "x-delayed-message" && <DelayedOptions x={x} s={s} set={set} />}
         {x.type === "x-consistent-hash" && <HashOptions x={x} set={set} />}
+        {x.type === "x-recent-history" && (
+          <NumberField
+            label={t("insp.historyLength")} info="recentHistory" min={1} nullable placeholder={t("insp.defaultIs", { value: 20 })} value={x.historyLength}
+            onCommit={(v) => set((e) => { e.historyLength = v; })}
+          />
+        )}
         <CheckField label={t("insp.durable")} info="durable" checked={x.durable} onChange={(v) => set((e) => { e.durable = v; })} />
         <CheckField label={t("exchange.internal")} info="internal" hint={t("insp.internalHint")} checked={x.internal} onChange={(v) => set((e) => { e.internal = v; })} />
         <SelectField
@@ -189,7 +209,7 @@ function ExchangeInspector({ x, s }: { x: ExchangeSpec; s: Scenario }) {
                   {nameOf(b.destination)}
                 </button>
                 {x.type === "x-consistent-hash" ? <span>{t("insp.weightN", { n: b.routingKey })}</span>
-                  : x.type !== "fanout" && x.type !== "headers" && x.type !== "x-local-random" && <code>{b.routingKey === "" ? '""' : b.routingKey}</code>}
+                  : x.type !== "fanout" && x.type !== "headers" && x.type !== "x-local-random" && x.type !== "x-recent-history" && <code>{b.routingKey === "" ? '""' : b.routingKey}</code>}
                 <span className="muted">{t("insp.hitsN", { n: f.num(hits?.[b.id] ?? 0) })}</span>
               </li>
             ))}
@@ -431,6 +451,7 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
           <Stat label={t("metrics.deadLettered")} value={f.num(view?.deadLettered ?? 0)} />
           <Stat label={t("metrics.dropped")} value={f.num(view?.dropped ?? 0)} />
           {quorum && <Stat label={t("metrics.delayed")} value={f.num(view?.delayed ?? 0)} />}
+          {quorum && (view?.deferred ?? 0) > 0 && <Stat label={t("metrics.deferred")} value={f.num(view?.deferred ?? 0)} />}
           {quorum && q.deadLetterStrategy === "at-least-once" && <Stat label={t("metrics.pendingDeadLetters")} value={f.num(view?.pendingDeadLetters ?? 0)} />}
         </dl>
         {q.singleActiveConsumer && <p className="muted">{t("insp.activeConsumer", { name: activeName ?? t("insp.none") })}</p>}
@@ -677,6 +698,7 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
             hint={t(`insp.mqttPubQos${p.mqttQos}`)} onChange={(v) => set((e) => { e.mqttQos = v === "0" ? 0 : 1; })}
           />
         )}
+        <WebSocketField protocol={p.protocol} checked={p.webSocket} version={s.rabbitmqVersion} onChange={(v) => set((e) => { e.webSocket = v; })} />
         <SelectField
           label={t("insp.publishTo")} info="publishTo" value={p.exchange ?? NONE} options={exchangeOptions(t, s, { none: true, defaultEx: true, superStreams: true })}
           onChange={(v) => set((e) => { e.exchange = v === NONE ? null : v; })}
@@ -713,7 +735,11 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
           onChange={(v) => set((e) => { e.persistent = v; })}
         />
         <NumberField label={t("insp.priority")} info="messagePriority" max={255} nullable placeholder={t("insp.noPriority")} value={p.priority} onCommit={(v) => set((e) => { e.priority = v; })} />
-        <NumberField label={t("insp.expiration")} info="expiration" unit="ms" nullable placeholder={t("insp.unlimited")} value={p.expiration} onCommit={(v) => set((e) => { e.expiration = v; })} />
+        <NumberField
+          label={t(p.protocol === "mqtt5" ? "insp.messageExpiry" : "insp.expiration")} info="expiration" unit="ms" nullable placeholder={t("insp.unlimited")}
+          value={p.protocol === "mqtt311" ? null : p.expiration} disabled={p.protocol === "mqtt311"} hint={p.protocol === "mqtt311" ? t("insp.mqtt311NoExpiry") : undefined}
+          onCommit={(v) => set((e) => { e.expiration = v; })}
+        />
         <NumberField
           label={t("insp.delay")} info="delay" unit="ms" nullable placeholder={t("insp.none")} value={p.delayMs}
           hint={s.topology.exchanges.some((x) => x.id === p.exchange && x.type === "x-delayed-message")
@@ -778,6 +804,10 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
       { value: "released", label: t("insp.failReleased") },
       { value: "modified", label: t("insp.failModified") },
       { value: "reject", label: t("insp.failRejected") },
+      {
+        value: "defer", label: t("insp.failDefer"),
+        disabledReason: gateReason(t, "qq.deferredMessages", s.rabbitmqVersion) ?? (target?.type === "quorum" ? null : t("insp.quorumOnly")),
+      },
     ]
     : [
       { value: "requeue", label: t("insp.failRequeue") },
@@ -810,6 +840,7 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
           label={t("insp.protocol")} info={`protocol.${c.protocol}`} value={c.protocol} options={protocolOptions(t, version)}
           onChange={(v) => set((e) => { e.protocol = v; })}
         />
+        <WebSocketField protocol={c.protocol} checked={c.webSocket} version={version} onChange={(v) => set((e) => { e.webSocket = v; })} />
         {mqtt ? (
           <>
             <SelectField
@@ -825,6 +856,12 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
               label={t("insp.mqttQos")} info="mqttQos" value={c.mqttQos === 0 ? "0" : "1"} options={QOS_OPTIONS}
               hint={t(`insp.mqttSubQos${c.mqttQos}`)} onChange={(v) => set((e) => { e.mqttQos = v === "0" ? 0 : 1; })}
             />
+            {c.protocol === "mqtt5" && (
+              <NumberField
+                label={t("insp.sessionExpiry")} info="sessionExpiry" unit="s" min={1} nullable placeholder={t("insp.never")} value={c.sessionExpirySec}
+                hint={t("insp.sessionExpiryHint")} onCommit={(v) => set((e) => { e.sessionExpirySec = v; })}
+              />
+            )}
           </>
         ) : (
           <SelectField
@@ -850,6 +887,18 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
           hint={mqtt ? t("insp.mqttNoNack") : undefined} options={failOptions}
           onChange={(v) => set((e) => { e.onFailure = v; })}
         />
+        {failValue === "defer" && (
+          <>
+            <NumberField
+              label={t("insp.deferMs")} info="deferredMessages" unit="ms" min={1} value={c.deferMs}
+              hint={t("insp.deferMsHint")} onCommit={(v) => set((e) => { e.deferMs = v ?? 10000; })}
+            />
+            <NumberField
+              label={t("insp.claimAfterMs")} unit="ms" nullable placeholder={t("insp.never")} value={c.claimAfterMs}
+              hint={t("insp.claimAfterHint")} onCommit={(v) => set((e) => { e.claimAfterMs = v; })}
+            />
+          </>
+        )}
         <NumberField
           label={t("insp.consumerPriority")} info="consumerPriority" min={-1000} max={1000} value={c.priority}
           onCommit={(v) => set((e) => { e.priority = v ?? 0; })}
@@ -939,11 +988,11 @@ function EdgeInspector({ edgeId, s }: { edgeId: string; s: Scenario }) {
           <dl className="stats"><Stat label={t("insp.routed")} value={f.num(hits?.[b.id] ?? 0)} /></dl>
           <TextField
             label={src.type === "x-consistent-hash" ? t("insp.weight") : t("insp.routingKey")} mono value={b.routingKey}
-            disabled={src.type === "fanout" || src.type === "headers" || src.type === "x-local-random"}
+            disabled={src.type === "fanout" || src.type === "headers" || src.type === "x-local-random" || src.type === "x-recent-history"}
             hint={
               src.type === "topic" || (src.type === "x-delayed-message" && src.delayedType === "topic") ? t("insp.topicHint")
               : src.type === "x-consistent-hash" ? t("insp.weightHint")
-              : src.type === "fanout" || src.type === "headers" || src.type === "x-local-random" ? t("insp.keyIgnored", { type: src.type })
+              : src.type === "fanout" || src.type === "headers" || src.type === "x-local-random" || src.type === "x-recent-history" ? t("insp.keyIgnored", { type: src.type })
               : undefined
             }
             onCommit={(v) => setB((e) => { e.routingKey = v; })}

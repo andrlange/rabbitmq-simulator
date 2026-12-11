@@ -53,6 +53,10 @@ export type BrokerEvent =
   | { type: "publish-rejected"; time: number; messageId: number; queue: string }
   | { type: "queue-unavailable"; time: number; messageId: number; queue: string }
   | { type: "queue-deleted"; time: number; queue: string; reason: QueueDeleteReason; messages: number }
+  | { type: "history-replayed"; time: number; exchange: string; queue: string; count: number }
+  | { type: "deferred"; time: number; messageId: number; queue: string; token: string; until: number }
+  | { type: "deferral-claimed"; time: number; messageId: number; queue: string; token: string }
+  | { type: "deferral-expired"; time: number; messageId: number; queue: string; token: string }
   | { type: "reply-delivered"; time: number; messageId: number; consumerTag: string }
   | { type: "messages-lost"; time: number; queue: string; count: number; cause: "node-down" | "unsynced-mirror" }
   | { type: "confirmed"; time: number; messageId: number; ack: boolean }
@@ -313,6 +317,8 @@ export class Broker {
   private readonly lastUsed = new Map<string, number>();
   /** Queues with an exclusive consumer (consumer tag). */
   private readonly exclusiveConsumer = new Map<string, string>();
+  /** Recent history exchanges: the last messages that passed through, oldest first. */
+  private readonly history = new Map<string, Message[]>();
   /** Pending dead letters already reported (no repeated trace lines on retries). */
   private readonly reportedPending = new WeakSet<QueuedMessage>();
   private readonly listeners = new Set<(e: BrokerEvent) => void>();
@@ -479,6 +485,7 @@ export class Broker {
       ex.type === "x-local-random" ? "exchange.localRandom"
       : ex.type === "x-consistent-hash" ? "plugin.consistentHash"
       : ex.type === "x-delayed-message" ? "plugin.delayedMessage"
+      : ex.type === "x-recent-history" ? "plugin.recentHistory"
       : null;
     if (!known || (gate !== null && !isAvailable(gate, this.version))) {
       throw new AmqpError(ReplyCode.COMMAND_INVALID, `invalid exchange type '${ex.type}'`);
@@ -860,6 +867,13 @@ export class Broker {
     if (!dup) {
       this.bindings.push(b);
       this.brokerEvent("binding.created", { source_name: b.source, destination_name: b.destination, destination_kind: b.destinationType, routing_key: b.routingKey });
+      // A queue newly bound to a recent history exchange receives the kept messages.
+      const kept = src.type === "x-recent-history" && b.destinationType === "queue" ? (this.history.get(b.source) ?? []) : [];
+      if (kept.length > 0) {
+        for (const m of kept) this.enqueue(b.destination, cloneMessage(m));
+        this.emit({ type: "history-replayed", time: this.now, exchange: b.source, queue: b.destination, count: kept.length });
+        this.dispatch(b.destination);
+      }
     }
   }
 
@@ -974,10 +988,35 @@ export class Broker {
     return this.replyAddress.get(consumerTag);
   }
 
+  /**
+   * Recent history exchanges keep the last x-recent-history-length messages (default 20) that
+   * pass through them, unless the header x-recent-history-no-store is true.
+   * https://github.com/rabbitmq/rabbitmq-server/tree/main/deps/rabbitmq_recent_history_exchange
+   */
+  private remember(exchanges: readonly string[], message: Message): void {
+    if (message.properties.headers?.["x-recent-history-no-store"] === true) return;
+    for (const name of exchanges) {
+      const ex = this.exchanges.get(name);
+      if (ex?.type !== "x-recent-history") continue;
+      const len = ex.arguments["x-recent-history-length"];
+      const max = typeof len === "number" && Number.isInteger(len) && len > 0 ? len : 20;
+      const list = this.history.get(name) ?? [];
+      list.push(cloneMessage(message));
+      if (list.length > max) list.splice(0, list.length - max);
+      this.history.set(name, list);
+    }
+  }
+
+  /** Messages a recent history exchange keeps (oldest first). */
+  historyOf(exchange: string): readonly Message[] {
+    return this.history.get(exchange) ?? [];
+  }
+
   /** Routes a published message to its queues and dispatches; emits routing and confirm events. */
   private routeMessage(message: Message, exchangeName: string, routingKeys: string[], mandatory: boolean): PublishOutcome {
     const headers = message.properties.headers;
     const r = route(this.topology(), exchangeName, routingKeys, headers, this.routeContext(message.properties));
+    this.remember(r.exchanges, message);
     if (r.queues.length === 0) {
       const returned = mandatory;
       this.emit({ type: "unroutable", time: this.now, messageId: message.id, returned });
@@ -1340,6 +1379,44 @@ export class Broker {
     this.settle(consumerTag, deliveryTag, false, outcome !== "rejected", outcome);
   }
 
+  /**
+   * Deferred messages (quorum queues 4.4): an AMQP 1.0 consumer settles with modified and the
+   * annotations x-opt-deferral-token and x-opt-delivery-time. Elsewhere the annotations mean
+   * nothing and the outcome is a plain modified. Returns whether the message was deferred.
+   * https://www.rabbitmq.com/docs/quorum-queues#deferred-messages
+   */
+  defer(consumerTag: string, deliveryTag: number, token: string, until: number): boolean {
+    const c = this.requireConsumer(consumerTag);
+    const q = this.queues.get(c.queue);
+    if (!q || q.type !== "quorum" || !isAvailable("qq.deferredMessages", this.version)) {
+      this.settleOutcome(consumerTag, deliveryTag, "modified");
+      return false;
+    }
+    for (const [, qm] of this.takeUnacked(c, deliveryTag, false)) {
+      q.defer(qm, token, until);
+      this.emit({ type: "deferred", time: this.now, messageId: qm.message.id, queue: q.name, token, until });
+    }
+    this.dispatchAll();
+    this.checkAlarms();
+    return true;
+  }
+
+  /** A consumer claims deferred messages by token (flow property rabbitmq:deferral-tokens). */
+  claimDeferred(consumerTag: string, tokens: readonly string[]): number {
+    const c = this.requireConsumer(consumerTag);
+    const q = this.queues.get(c.queue);
+    if (!q) return 0;
+    let n = 0;
+    for (const token of tokens) {
+      const qm = q.claim(token);
+      if (qm === null) continue;
+      n++;
+      this.emit({ type: "deferral-claimed", time: this.now, messageId: qm.message.id, queue: q.name, token });
+    }
+    if (n > 0) this.dispatch(q.name);
+    return n;
+  }
+
   private settle(consumerTag: string, deliveryTag: number, multiple: boolean, requeue: boolean, method: SettleMethod): void {
     const c = this.requireConsumer(consumerTag);
     const taken = this.takeUnacked(c, deliveryTag, multiple);
@@ -1368,6 +1445,9 @@ export class Broker {
     this.releaseDelayed();
     for (const q of this.queues.values()) {
       q.promoteDue(this.now);
+      for (const { token, qm } of q.takeExpiredDeferrals()) {
+        this.emit({ type: "deferral-expired", time: this.now, messageId: qm.message.id, queue: q.name, token });
+      }
       this.expireQueue(q.name, true);
       for (const p of q.takePendingDeadLetters()) this.deadLetter(q, p.qm, p.reason);
     }

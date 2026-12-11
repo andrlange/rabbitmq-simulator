@@ -30,7 +30,9 @@ export function lint(s: Scenario): LintHint[] {
     const consumed = s.clients.consumers.some((c) => c.queue === q.id && c.active)
       || s.links.some((l) => l.kind === "shovel" && l.source === q.id && l.deleteAfter === null);
     // x-expires deletes an unused queue with its messages, so it cannot grow forever either.
-    const bounded = q.messageTtl !== null || q.maxLength !== null || q.maxLengthBytes !== null || q.expires !== null;
+    // An exclusive queue lives only while its consumer's connection is open.
+    const bounded = q.messageTtl !== null || q.maxLength !== null || q.maxLengthBytes !== null || q.expires !== null
+      || (q.exclusive && s.clients.consumers.some((c) => c.queue === q.id));
     if (incoming.has(q.id) && !consumed && !bounded) hints.push({ target: q.id, code: "queue.unbounded", params: { name: q.name } });
   }
 

@@ -29,6 +29,8 @@ export interface ExchangeSpec {
   hashHeader: string | null;
   /** Consistent-hash exchange: hash this property instead of the routing key (hash-property), or null. */
   hashProperty: HashProperty | null;
+  /** Recent history exchange: messages kept (x-recent-history-length), or null for the default 20. */
+  historyLength: number | null;
 }
 
 export const HASH_PROPERTIES = ["message_id", "correlation_id", "timestamp"] as const;
@@ -156,6 +158,8 @@ export interface ProducerSpec {
   protocol: ClientProtocol;
   /** MQTT publish QoS: 0 at most once, 1 at least once (PUBACK = confirm). */
   mqttQos: 0 | 1;
+  /** MQTT and STOMP over WebSocket (Web-MQTT, Web-STOMP plugins): same semantics, other transport. */
+  webSocket: boolean;
   /** Cluster: node the client connects to (null = first node), and whether it reconnects elsewhere. */
   node: string | null;
   reconnect: boolean;
@@ -209,6 +213,10 @@ export interface ConsumerSpec {
   topicFilters: string[];
   /** MQTT subscription QoS: 0 (no acknowledgements) or 1 (PUBACK). */
   mqttQos: 0 | 1;
+  /** MQTT and STOMP over WebSocket (Web-MQTT, Web-STOMP plugins): same semantics, other transport. */
+  webSocket: boolean;
+  /** MQTT 5 session expiry interval in seconds (subscription queue x-expires), or null for none. */
+  sessionExpirySec: number | null;
   node: string | null;
   reconnect: boolean;
   /** RPC server: answers every processed message that carries reply_to. */
@@ -217,6 +225,10 @@ export interface ConsumerSpec {
   exclusive: boolean;
   /** basic.qos global: prefetch shared by the channel (deprecated from 3.13). */
   globalQos: boolean;
+  /** onFailure "defer" (AMQP 1.0, quorum 4.4): deadline of a deferred message in ms. */
+  deferMs: number;
+  /** onFailure "defer": the consumer claims its deferred message after this many ms, or never (null). */
+  claimAfterMs: number | null;
 }
 
 /**
@@ -225,7 +237,7 @@ export interface ConsumerSpec {
  * (requeue, not a failed delivery), modified with delivery-failed (requeue, counts) and
  * rejected ("reject": dead lettering).
  */
-export const FAILURE_ACTIONS = ["requeue", "reject-requeue", "reject", "released", "modified"] as const;
+export const FAILURE_ACTIONS = ["requeue", "reject-requeue", "reject", "released", "modified", "defer"] as const;
 /** "default": no x-stream-offset; the stream's x-stream-initial-offset (4.4) or next applies. */
 export const STREAM_OFFSETS = ["default", "first", "last", "next", "offset", "timestamp"] as const;
 export type StreamOffset = (typeof STREAM_OFFSETS)[number];
@@ -391,7 +403,7 @@ export function nodeKind(s: Scenario, id: string): NodeKind | null {
 }
 
 export function defaultExchange(id: string, name: string): ExchangeSpec {
-  return { id, name, type: "direct", durable: true, internal: false, alternateExchange: null, delayedType: "direct", hashHeader: null, hashProperty: null };
+  return { id, name, type: "direct", durable: true, internal: false, alternateExchange: null, delayedType: "direct", hashHeader: null, hashProperty: null, historyLength: null };
 }
 
 export function defaultQueue(id: string, name: string): QueueSpec {
@@ -408,7 +420,7 @@ export function defaultProducer(id: string, name: string): ProducerSpec {
   return {
     id, name, exchange: null, routingKeys: [""], pattern: "constant", rate: 1, burstSize: 10, burstIntervalMs: 5000,
     limit: null, bodySize: 1024, persistent: true, priority: null, expiration: null, headers: {}, mandatory: false, confirms: true, delayMs: null,
-    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, node: null, reconnect: true, replyTo: null, txSize: null, txRollback: 0,
+    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, webSocket: false, node: null, reconnect: true, replyTo: null, txSize: null, txRollback: 0,
   };
 }
 
@@ -417,7 +429,7 @@ export function defaultConsumer(id: string, name: string): ConsumerSpec {
     id, name, queue: null, prefetch: 10, autoAck: false, processingMs: 500, processing: "fixed",
     failureRate: 0, onFailure: "requeue", priority: 0, active: true,
     offset: "default", offsetValue: 0, filters: [], matchUnfiltered: false, group: null, singleActive: false, trackOffsets: false,
-    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, node: null, reconnect: true, reply: false, exclusive: false, globalQos: false,
+    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, webSocket: false, sessionExpirySec: null, node: null, reconnect: true, reply: false, exclusive: false, globalQos: false, deferMs: 10000, claimAfterMs: 3000,
   };
 }
 
@@ -505,6 +517,7 @@ export function exchangeArguments(s: Scenario, x: ExchangeSpec): Arguments {
     if (ae !== null) args["alternate-exchange"] = ae;
   }
   if (x.type === "x-delayed-message") args["x-delayed-type"] = x.delayedType;
+  if (x.type === "x-recent-history" && x.historyLength !== null) args["x-recent-history-length"] = x.historyLength;
   if (x.type === "x-consistent-hash") {
     if (x.hashHeader !== null && x.hashHeader !== "") args["hash-header"] = x.hashHeader;
     else if (x.hashProperty !== null) args["hash-property"] = x.hashProperty;
@@ -597,6 +610,7 @@ export function parseScenario(input: unknown): ParseResult {
       durable: bool(o, "durable", true), internal: bool(o, "internal", false), alternateExchange: strOrNull(o, "alternateExchange"),
       delayedType: oneOf(o["delayedType"], CORE_EXCHANGE_TYPES, "direct"), hashHeader: strOrNull(o, "hashHeader"),
       hashProperty: o["hashProperty"] === null ? null : (HASH_PROPERTIES.find((h) => h === o["hashProperty"]) ?? null),
+      historyLength: intOrNull(o, "historyLength", 1),
     });
   }
   const queues: QueueSpec[] = [];
@@ -634,7 +648,7 @@ export function parseScenario(input: unknown): ParseResult {
       priority: intOrNull(o, "priority"), expiration: intOrNull(o, "expiration"), headers: headersOf(o["headers"]),
       mandatory: bool(o, "mandatory", false), confirms: bool(o, "confirms", true), delayMs: intOrNull(o, "delayMs"),
       filterValues: stringsOf(o["filterValues"], []), superStreamRouting: o["superStreamRouting"] === "key" ? "key" : "hash",
-      protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
+      protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), mqttQos: o["mqttQos"] === 0 ? 0 : 1, webSocket: bool(o, "webSocket", false),
       node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true), replyTo: strOrNull(o, "replyTo"),
       txSize: intOrNull(o, "txSize", 1), txRollback: num(o, "txRollback", 0, 0, 1),
     });
@@ -654,8 +668,10 @@ export function parseScenario(input: unknown): ParseResult {
       singleActive: bool(o, "singleActive", false), trackOffsets: bool(o, "trackOffsets", false),
       protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), subscribeTo: strOrNull(o, "subscribeTo"),
       topicFilters: stringsOf(o["topicFilters"], ["#"]), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
+      webSocket: bool(o, "webSocket", false), sessionExpirySec: intOrNull(o, "sessionExpirySec", 1),
       node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true), reply: bool(o, "reply", false),
       exclusive: bool(o, "exclusive", false), globalQos: bool(o, "globalQos", false),
+      deferMs: Math.trunc(num(o, "deferMs", 10000, 1, 86400000)), claimAfterMs: o["claimAfterMs"] === null ? null : intOrNull(o, "claimAfterMs") ?? 3000,
     });
   }
 

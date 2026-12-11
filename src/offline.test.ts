@@ -24,7 +24,8 @@ const ALLOWED_HOSTS = new Set(["www.rabbitmq.com", "github.com", "www.w3.org"]);
 
 describe("air-gapped runtime", () => {
   it("uses no network APIs", () => {
-    const api = /\b(fetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts\(|navigator\.serviceWorker)/;
+    // WebSocket and EventSource as constructors: the words also appear in labels (Web-MQTT, Web-STOMP).
+    const api = /\b(fetch\(|XMLHttpRequest|new\s+(WebSocket|EventSource)\b|(WebSocket|EventSource)\(|sendBeacon|importScripts\(|navigator\.serviceWorker)/;
     const hits = FILES.filter((f) => api.test(readFileSync(f, "utf8"))).map((f) => f.slice(ROOT.length));
     expect(hits).toEqual([]);
   });

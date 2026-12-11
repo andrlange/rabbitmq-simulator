@@ -32,6 +32,7 @@ export const FEATURES = {
   // Community plugin rabbitmq-delayed-message-exchange; archived and deprecated with 4.3.
   "plugin.delayedMessage": { since: "3.5", deprecated: "4.3" },
   "plugin.eventExchange": { since: "3.6" },
+  "plugin.recentHistory": { since: "3.5" },
   "plugin.shovel": { since: "3.5" },
   "plugin.federation": { since: "3.5" },
   // broker limits and flow control
@@ -73,6 +74,7 @@ export const FEATURES = {
   "qq.delayedRetry": { since: "4.3" },
   "qq.consumerTimeoutArg": { since: "4.3" },
   "qq.delayedMessages": { since: "4.4" },
+  "qq.deferredMessages": { since: "4.4" },
   "qq.memberPlacementTag": { since: "4.4" },
   // streams
   "queue.stream": { since: "3.9" },
@@ -88,6 +90,8 @@ export const FEATURES = {
   "protocol.mqttQos0Queue": { since: "3.12" },
   "protocol.amqp10.core": { since: "4.0" },
   "protocol.stream": { since: "3.9" },
+  "plugin.webStomp": { since: "3.5" },
+  "plugin.webMqtt": { since: "3.6" },
   // cluster
   "queue.leaderLocator": { since: "3.10" },
   "qq.azPlacement": { since: "4.4" },

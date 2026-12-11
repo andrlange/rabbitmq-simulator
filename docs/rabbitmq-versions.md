@@ -167,7 +167,14 @@ hints next to the options.
   broker closes the channel, all unacked messages return). From 4.3 only quorum queues
   evaluate it; they cancel just that consumer. `x-consumer-timeout` exists from 4.3.
 - Delayed messages (4.4): the simulator reads `x-opt-delivery-time` from the message headers
-  (in RabbitMQ it is an AMQP 1.0 message annotation). Deferred messages are not simulated.
+  (in RabbitMQ it is an AMQP 1.0 message annotation).
+- Deferred messages (4.4): an AMQP 1.0 consumer settles with modified plus `x-opt-deferral-token`
+  and `x-opt-delivery-time`. The message waits (counted in the length limits) until a consumer
+  claims the token through the flow property `rabbitmq:deferral-tokens` and gets it ahead of the
+  backlog, or until the deadline makes it available to every consumer. Tokens are at most 256
+  bytes. On classic queues and before 4.4 the outcome is a plain modified. In the simulator the
+  token is the message id and the deferring consumer claims after a set time (or never). Sources:
+  https://www.rabbitmq.com/docs/quorum-queues and the 4.4 release highlights.
 - Without a simulated cluster a quorum queue behaves like a single healthy Raft group; with one,
   see "Cluster (M5)" below.
 
@@ -242,12 +249,22 @@ hints next to the options.
   has no mandatory flag, so unroutable messages are released. STOMP behaves like AMQP 0-9-1; the
   inspector shows the matching destination. Stream protocol clients need a stream (3.9+), always
   confirm and are never auto-ack.
+- Web-MQTT (3.6+) and Web-STOMP carry the same protocols over WebSocket; only the plugin gating differs.
+  MQTT 5 message expiry is the per-message TTL (MQTT 3.1.1 has none); the MQTT 5 session expiry
+  interval becomes `x-expires` on the subscription queue, capped by
+  `mqtt.max_session_expiry_interval_seconds` (86400). Shared subscriptions (`$share/…`) are not
+  supported by RabbitMQ and are refused. A client whose subscription queue is gone (QoS 0 auto-delete,
+  expired session) subscribes again when it starts. https://www.rabbitmq.com/docs/mqtt
 - Consistent hash exchange: a hash ring with `weight` points per binding (weight = binding key),
   hashing the routing key, a header (`hash-header`) or a property (`hash-property`). The simulator
   uses its own murmur3 ring, so the queue chosen for a key may differ from RabbitMQ; the stickiness
   and weight ratios match.
 - Delayed message exchange (community plugin, archived with 4.3): messages wait for `x-delay` ms in
   the exchange, are confirmed at once and cannot be returned (mandatory has no effect).
+- Recent history exchange (plugin `rabbitmq_recent_history_exchange`): routes like fanout, keeps the
+  last `x-recent-history-length` messages (default 20) unless `x-recent-history-no-store` is true,
+  and hands them to every queue bound later. Gated from 3.5 like the other shipped plugins
+  (Khepri support of the plugin: verify).
 - Alarms: memory = bytes of ready, unacknowledged and delayed messages; disk = persistent bytes in
   durable queues and streams. These are model values; a real node also counts connections, indexes
   and the runtime. While an alarm is active, publishers are blocked; consumers continue.

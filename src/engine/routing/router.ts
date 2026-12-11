@@ -140,7 +140,9 @@ export function route(
       const i = queues.length > 0 ? (ctx.random?.(queues.length) ?? 0) : -1;
       selected = i >= 0 && queues[i] ? [queues[i]] : [];
     } else {
-      const type = ex.type === "x-delayed-message" ? delayedType(ex) : ex.type;
+      // The recent history exchange routes like fanout.
+      // https://github.com/rabbitmq/rabbitmq-server/tree/main/deps/rabbitmq_recent_history_exchange
+      const type = ex.type === "x-delayed-message" ? delayedType(ex) : ex.type === "x-recent-history" ? "fanout" : ex.type;
       selected = candidates.filter((b) => bindingMatches(type, b, routingKeys, headers));
     }
 

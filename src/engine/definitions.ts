@@ -272,6 +272,8 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
     if (typeof ae === "string") x.alternateExchange = exId.get(ae) ?? null;
     if (isCoreExchangeType(a["x-delayed-type"])) x.delayedType = a["x-delayed-type"];
     if (typeof a["hash-header"] === "string") x.hashHeader = a["hash-header"];
+    const hl = a["x-recent-history-length"];
+    if (typeof hl === "number" && Number.isInteger(hl) && hl > 0) x.historyLength = hl;
     const hp = a["hash-property"];
     if (hp === "message_id" || hp === "correlation_id" || hp === "timestamp") x.hashProperty = hp;
   }

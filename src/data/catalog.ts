@@ -412,6 +412,27 @@ export const CATALOG: CatalogEntry[] = [
   },
 
   {
+    id: "quorum-deferred", area: "queues", requires: ["qq.deferredMessages"],
+    title: { en: "Deferred messages (quorum queue)", de: "Deferred Messages (Quorum Queue)" },
+    summary: {
+      en: "Two AMQP 1.0 workers set some payments aside under a token: one claims them after 2 s, the other never does.",
+      de: "Zwei AMQP-1.0-Worker legen manche Zahlungen unter einem Token zurück: Einer holt sie nach 2 s ab, der andere nie.",
+    },
+    watch: {
+      en: "Claimed messages are delivered ahead of the backlog. Messages nobody claims become available to every consumer at their 6 s deadline.",
+      de: "Abgeholte Nachrichten werden vor dem Rückstau zugestellt. Nachrichten, die niemand abholt, werden zur Deadline nach 6 s wieder für alle Consumer verfügbar.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Deferred messages");
+      const q = b.queue("payments", { type: "quorum" });
+      b.producerTo("checkout", q, { rate: 3 });
+      const common = { protocol: "amqp10" as const, onFailure: "defer" as const, failureRate: 0.3, deferMs: 6000, prefetch: 2, processingMs: 300 };
+      b.consumer("claiming-worker", q, { ...common, claimAfterMs: 2000 });
+      b.consumer("forgetful-worker", q, { ...common, claimAfterMs: null });
+      return b.done();
+    },
+  },
+  {
     id: "temporary-queues", area: "queues", requires: ["queue.exclusive", "queue.autoDelete", "queue.expires"],
     title: { en: "Temporary queues", de: "Temporäre Queues" },
     summary: {
@@ -595,6 +616,29 @@ export const CATALOG: CatalogEntry[] = [
       const s = b.done();
       s.broker.memoryLimit = 20_000;
       return s;
+    },
+  },
+  {
+    id: "recent-history", area: "integration", requires: ["plugin.recentHistory", "queue.exclusive"],
+    title: { en: "Recent history exchange", de: "Recent History Exchange" },
+    summary: {
+      en: "A chat room on a recent history exchange that keeps the last 10 messages; a late listener joins with a temporary queue.",
+      de: "Ein Chatraum auf einem Recent History Exchange, der die letzten 10 Nachrichten behält; ein später Zuhörer kommt mit einer temporären Queue dazu.",
+    },
+    watch: {
+      en: "Start the late listener: its queue is declared and bound, and the exchange hands it the last 10 messages at once.",
+      de: "Starte den späten Zuhörer: Seine Queue wird deklariert und gebunden, und der Exchange übergibt ihr sofort die letzten 10 Nachrichten.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Recent history exchange");
+      const x = b.exchange("chat.room", "x-recent-history", { historyLength: 10 });
+      b.producer("speaker", x, { rate: 1, persistent: false });
+      for (const [name, active] of [["listener", true], ["late-listener", false]] as const) {
+        const q = b.queue("", { durable: false, exclusive: true, autoDelete: true });
+        b.bind(x, q);
+        b.consumer(name, q, { active, processingMs: 50 });
+      }
+      return b.done();
     },
   },
   {

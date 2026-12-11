@@ -77,6 +77,11 @@ export interface PendingDeadLetter {
 export class MessageQueue {
   private readonly levels: QueuedMessage[][];
   private readonly delayed: QueuedMessage[] = [];
+  /** Deferred messages (quorum 4.4): token → message, and back. They wait in `delayed` until their deadline. */
+  private readonly deferredByToken = new Map<string, QueuedMessage>();
+  private readonly tokenOf = new Map<QueuedMessage, string>();
+  /** Tokens whose deadline passed without a claim since the last call of takeExpiredDeferrals. */
+  private expiredDeferrals: Array<{ token: string; qm: QueuedMessage }> = [];
   readonly pendingDeadLetters: PendingDeadLetter[] = [];
   private bytes = 0;
   private ready = 0;
@@ -154,7 +159,53 @@ export class MessageQueue {
       qm.availableAt = null;
       this.levels[qm.priority]!.push(qm);
       this.ready++;
+      const token = this.tokenOf.get(qm);
+      if (token !== undefined) {
+        this.forget(qm, token);
+        this.expiredDeferrals.push({ token, qm });
+      }
     }
+  }
+
+  /**
+   * Defers a message under a token until `until`: no consumer gets it unless it claims the
+   * token; at the deadline it becomes available to all consumers again.
+   * https://www.rabbitmq.com/docs/quorum-queues#deferred-messages
+   */
+  defer(qm: QueuedMessage, token: string, until: number): void {
+    const old = this.deferredByToken.get(token);
+    if (old !== undefined) this.tokenOf.delete(old);
+    qm.availableAt = until;
+    this.push(qm);
+    this.deferredByToken.set(token, qm);
+    this.tokenOf.set(qm, token);
+  }
+
+  /** Claims a deferred message: it goes ahead of the ready backlog. Null if the token is unknown. */
+  claim(token: string): QueuedMessage | null {
+    const qm = this.deferredByToken.get(token);
+    if (qm === undefined) return null;
+    this.forget(qm, token);
+    const i = this.delayed.indexOf(qm);
+    if (i < 0) return null;
+    this.delayed.splice(i, 1);
+    qm.availableAt = null;
+    this.levels[qm.priority]!.unshift(qm);
+    this.ready++;
+    return qm;
+  }
+
+  get deferredCount(): number {
+    return this.deferredByToken.size;
+  }
+
+  takeExpiredDeferrals(): Array<{ token: string; qm: QueuedMessage }> {
+    return this.expiredDeferrals.splice(0);
+  }
+
+  private forget(qm: QueuedMessage, token: string): void {
+    this.deferredByToken.delete(token);
+    this.tokenOf.delete(qm);
   }
 
   /** Next moment a delayed message becomes deliverable. */

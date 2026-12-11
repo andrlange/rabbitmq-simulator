@@ -8,7 +8,7 @@ export type CoreExchangeType = (typeof CORE_EXCHANGE_TYPES)[number];
  * Exchange types from plugins: consistent hash (shipped plugin), local random (core, 4.0+),
  * and delayed message (community plugin).
  */
-export const PLUGIN_EXCHANGE_TYPES = ["x-consistent-hash", "x-local-random", "x-delayed-message"] as const;
+export const PLUGIN_EXCHANGE_TYPES = ["x-consistent-hash", "x-local-random", "x-delayed-message", "x-recent-history"] as const;
 export type PluginExchangeType = (typeof PLUGIN_EXCHANGE_TYPES)[number];
 
 export type ExchangeType = CoreExchangeType | PluginExchangeType;
