@@ -1,0 +1,52 @@
+{
+  "name": "rabbitmq-simulator",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Browser-only RabbitMQ simulator for planning, testing and training (queues, streams, clusters).",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24.14.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "build:single": "npm run typecheck && vite build --mode single",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "security": "npm audit --audit-level=low && trivy fs --scanners vuln,secret,misconfig --exit-code 1 --skip-dirs node_modules .",
+    "deps:outdated": "npm outdated",
+    "deps:update": "node scripts/update-deps.mjs",
+    "container:build": "sh scripts/container-build.sh"
+  },
+  "dependencies": {
+    "@fontsource/atkinson-hyperlegible-mono": "5.3.1",
+    "@fontsource/atkinson-hyperlegible-next": "5.3.1",
+    "i18next": "27.2.12",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-i18next": "18.0.3",
+    "zustand": "5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vite-plugin-singlefile": "2.3.4",
+    "vitest": "5.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/andrlange/rabbitmq-simulator.git"
+  },
+  "homepage": "https://github.com/andrlange/rabbitmq-simulator#readme"
+}

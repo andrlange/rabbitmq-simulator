@@ -1,0 +1,152 @@
+# RabbitMQ versions 3.5 – 4.4: features per version
+
+Source for the simulator's version guide (`src/data/releases.ts`) and for version gating in the
+engine (`src/engine/features.ts`, with `since` / `deprecated` / `removed`).
+
+Researched on 2026-12-11. Entries marked **(verify)** come from secondary sources or memory and
+must be checked against the official release notes. Tanzu-only (commercial) features are marked
+**[T]** and are **not** simulated (at most mentioned in the version guide).
+
+Gating granularity: the simulator distinguishes **minor versions** (3.8, 3.9 …) because RabbitMQ
+almost always introduces features in x.y.0. The major version (3.x / 4.x) is only a grouping.
+
+---
+
+## 3.x
+
+### 3.5 (March 2015, verify)
+- Priority queues in the core broker (`x-max-priority`) (verify)
+
+### 3.6 (December 2015, verify)
+- Lazy queues (`x-queue-mode: lazy`): messages are moved to disk early
+- Queue master locator (`x-queue-master-locator`: `min-masters`, `client-local`, `random`) (verify)
+
+### 3.7 (November 2017, verify)
+- New configuration format `rabbitmq.conf` (sysctl style)
+- Pluggable peer discovery (classic config, DNS, AWS, Consul, etcd, Kubernetes)
+- Operator policies
+- Per-vhost limits (max connections, max queues)
+- Overflow behaviour for length-limited queues: `x-overflow: reject-publish`
+- Topic authorisation (permissions on routing keys)
+- `x-first-death-queue`, `x-first-death-reason`, `x-first-death-exchange` headers
+
+### 3.8 (October 2019)
+- **Quorum queues** (`x-queue-type: quorum`, Raft based, `x-delivery-limit`, `x-quorum-initial-group-size`)
+- Feature flags
+- Single active consumer (`x-single-active-consumer`)
+- `x-overflow: reject-publish-dlx`
+- Built-in Prometheus plugin, OAuth 2.0 (JWT) auth backend
+- Consumer delivery timeout (default 30 min) arrived with patch 3.8.15 (verify)
+
+### 3.9 (July 2021)
+- **Streams** (`x-queue-type: stream`): append-only log, non-destructive reads
+  - Retention: `x-max-age`, `x-max-length-bytes`, `x-stream-max-segment-size-bytes`
+  - Consumer offset: `x-stream-offset` (`first`, `last`, `next`, offset, timestamp)
+- Stream binary protocol (plugin `rabbitmq_stream`)
+- Quorum queues can be federated
+- JSON logging (Erlang logger instead of Lager)
+- Deprecation of classic mirrored queues announced (verify)
+
+### 3.10 (May 2022)
+- Quorum queues: message TTL
+- Quorum queues: at-least-once dead lettering (`dead-letter-strategy: at-least-once`, requires `overflow: reject-publish`)
+- Quorum queues: requeue to the back of the queue (behaviour change)
+- Classic queue storage v2 (CQv2), opt-in (`x-queue-version: 2`)
+- Headers exchange: `x-match: any-with-x` / `all-with-x`
+- MQTT: durable subscriptions optionally backed by quorum queues
+
+### 3.11 (September 2022)
+- **Super streams** (partitioned streams)
+- Single active consumer for streams
+- Default queue type per vhost
+- Feature flags introduced in 3.8 become mandatory
+
+### 3.12 (June 2023)
+- Native MQTT (much less memory per connection)
+- Consumer timeout configurable per queue (policy) and per consumer
+- Policies can target queue types (`--apply-to quorum_queues|classic_queues|streams`)
+- At-most-once dead lettering into streams
+- Classic queues: lazy/non-lazy mode has no effect under CQv2
+- Limits for shovel/federation links and number of vhosts
+
+### 3.13 (February 2024)
+- Khepri as alternative metadata store (experimental, feature flag `khepri_db`)
+- MQTT 5
+- Stream filtering (Bloom filter, `x-stream-filter-value` on publish, filter on the consumer)
+- CQv2 recommended for new clusters
+- Internal message format switched to an AMQP 1.0 message container
+- Deprecated features subsystem (including classic queue mirroring, global QoS, transient non-exclusive queues, RAM nodes)
+- Plugins can register their own queue types
+
+---
+
+## 4.x
+
+### 4.0 (September 2024)
+- AMQP 1.0 as a core protocol (always enabled), topology management over AMQP 1.0
+- Quorum queues: priorities (two levels: normal 0–4, high ≥ 5, ratio 2:1)
+- Quorum queues: default `delivery-limit` = 20 (breaking change)
+- Quorum queues: single active consumer honours consumer priority; faster recovery through checkpoints
+- New exchange type: local random exchange (`x-local-random`)
+- AMQP 1.0: consumer priorities and stream filtering
+- **Removed:** classic queue mirroring (ha-* policies have no effect)
+- **Removed:** CQv1 as configurable default (`classic_queue.default_version = 1` prevents boot)
+- Default max message size 16 MiB (was 128 MiB); `x-death` is no longer interpreted on publish
+- Deprecated: `queue_master_locator` (replaced by `queue_leader_locator`)
+
+### 4.1 (April 2025)
+- AMQP 1.0 filter expressions for streams (`properties`, `application-properties`)
+- Quorum queues: log reads offloaded to channels (throughput)
+- rabbitmqadmin v2
+- Redesigned Kubernetes peer discovery
+- Compatibility: AMQP 0-9-1 initial `frame_max` 8192; MQTT max packet size 16 MiB
+- [T] AMQP 1.0 over WebSocket
+
+### 4.2 (October 2025)
+- SQL filter expressions for streams (AMQP 1.0; `=`, `AND`, `OR`, `NOT`, `LIKE`, `IN`, `IS NULL`, `UTC()`)
+- Khepri is the default metadata store for new clusters
+- Direct reply-to for AMQP 1.0 and across protocols
+- Local shovels (`local` protocol within one cluster)
+- Message interceptors (AMQP 1.0, AMQP 0-9-1, MQTT)
+- Individual queue types can be disabled; `cluster_exchange_limit`
+- Gradual leadership transfer for quorum queues; faster fanout routing
+- Breaking: AMQP 1.0 `durable` header defaults to `false`
+
+### 4.3 (April 2026)
+- Quorum queues: 32 strict priority levels (replaces the two-level model from 4.0)
+- Quorum queues: delayed retries (`x-delayed-retry-type`: `disabled|all|returned|failed`,
+  `x-delayed-retry-min`, `x-delayed-retry-max`; policy keys without `x-`)
+- Quorum queues: `acquired-count`; `delivery-count` only counts failed deliveries
+- Consumer timeout as queue/consumer argument `x-consumer-timeout`, policy `consumer-timeout`
+  (classic queues and streams no longer evaluate consumer timeouts)
+- **Khepri is the only metadata store**: Mnesia removed, and with it the partition strategies
+  `pause_minority`, `pause_if_all_down`, `autoheal`
+- Quorum queues: per-message memory overhead halved (≤ 32 KiB)
+- **Removed:** CQv1 storage; deprecated features disabled by default
+- Deprecated/archived: community plugin `rabbitmq-delayed-message-exchange`
+- [T] JMS queue type, message scheduler, stream browser UI
+
+### 4.4 (October 2026)
+- Quorum queues: delayed messages via `x-opt-delivery-time` (AMQP 1.0)
+- Quorum queues: deferred messages (`x-opt-deferral-token`, retrieval through a flow property)
+- AZ-aware placement of quorum queue members (`node_tags.az`, policy `member-placement-tag`,
+  argument `x-member-placement-tag`)
+- Streams: start at offset ≠ 0 (`x-stream-initial-offset`)
+- Native STOMP; per-protocol connection limits (streams, MQTT, STOMP)
+- AMQP 1.0 connection uniqueness per container ID (`refuse-connection` or close the existing one)
+- Post-quantum TLS (`x25519mlkem768`), Erlang/OTP 29, Unix domain socket listeners
+- Breaking according to release notes (verify): `connection_max`/`channel_max` → `max_connections`/`max_channels`;
+  some AMQP 0-9-1 `x-basic-*` headers removed
+- [T] Automatic quorum queue leader migration, JMS topics, exchange federation v2
+
+---
+
+## Sources
+- https://www.rabbitmq.com/release-information
+- https://www.rabbitmq.com/blog/2026/10/20/rabbitmq-4.4-release
+- https://www.rabbitmq.com/blog/2026/04/23/rabbitmq-4.3-release
+- https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.2.0
+- https://www.rabbitmq.com/blog/2025/09/23/sql-filter-expressions
+- https://www.rabbitmq.com/blog/2025/04/15/rabbitmq-4.1.0-is-released
+- https://www.rabbitmq.com/blog/2024/08/28/quorum-queues-in-4.0
+- GitHub release notes v3.8.0 – v3.13.0, `release-notes/3.6.0.md`, `release-notes/3.7.0.md`

@@ -1,0 +1,42 @@
+/* Design tokens. Light is the default; dark applies via system preference or data-theme. */
+:root {
+  --bg: #e6e9ec; --surface: #f4f5f6; --raised: #ffffff;
+  --ink: #17202a; --ink-2: #47525e; --line: #cbd1d7; --line-strong: #717c88;
+  --primary: #0a5e72; --primary-ink: #ffffff; --primary-soft: #d3e7eb;
+  --msg: #a96500; --quorum: #0a5e72; --classic: #4d5a68; --stream: #6a3d9e; --exchange: #17202a;
+  --danger: #ae2a20; --danger-soft: #f6dedb; --ok: #1d6a3a; --ok-soft: #dceee2; --warn: #7a5000; --warn-soft: #f4e7cc;
+  --focus: #1b5fd1;
+  --font: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Atkinson Hyperlegible Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --r-ctl: 6px; --bar: 3.25rem; --rail: 4.5rem;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2347525e' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1a2027; --surface: #20272f; --raised: #283039;
+    --ink: #e3e7eb; --ink-2: #a7b1bb; --line: #353e48; --line-strong: #7c8792;
+    --primary: #6cc3d5; --primary-ink: #0e2a31; --primary-soft: #1f3a42;
+    --msg: #efb33e; --quorum: #6cc3d5; --classic: #a7b1bb; --stream: #b99ce3; --exchange: #e3e7eb;
+    --danger: #f08a80; --danger-soft: #3e2523; --ok: #7ccb94; --ok-soft: #1d3526; --warn: #e9b45a; --warn-soft: #3a2f1a;
+    --focus: #8ab4ff;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a7b1bb' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #1a2027; --surface: #20272f; --raised: #283039;
+  --ink: #e3e7eb; --ink-2: #a7b1bb; --line: #353e48; --line-strong: #7c8792;
+  --primary: #6cc3d5; --primary-ink: #0e2a31; --primary-soft: #1f3a42;
+  --msg: #efb33e; --quorum: #6cc3d5; --classic: #a7b1bb; --stream: #b99ce3; --exchange: #e3e7eb;
+  --danger: #f08a80; --danger-soft: #3e2523; --ok: #7ccb94; --ok-soft: #1d3526; --warn: #e9b45a; --warn-soft: #3a2f1a;
+  --focus: #8ab4ff;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a7b1bb' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  color-scheme: dark;
+}
+
+@media (prefers-contrast: more) {
+  :root { --line: var(--line-strong); --ink-2: var(--ink); }
+}

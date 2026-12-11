@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-single
+mocks
+coverage
+.git
+*.oci.tar
+*.sbom.json
+.env
+.env.*

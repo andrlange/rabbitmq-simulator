@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RabbitMQ Simulator – design mock</title>
+<!-- Mock only: fonts from a CDN. The app self-hosts them (@fontsource) and makes zero network requests. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* ---------- Tokens ---------- */
+:root{
+  --bg:#E6E9EC; --surface:#F4F5F6; --raised:#FFFFFF;
+  --ink:#17202A; --ink-2:#47525E; --line:#CBD1D7; --line-strong:#717C88;
+  --primary:#0A5E72; --primary-ink:#FFFFFF; --primary-soft:#D3E7EB;
+  --msg:#A96500; --quorum:#0A5E72; --classic:#4D5A68; --stream:#6A3D9E; --exchange:#17202A;
+  --danger:#AE2A20; --danger-soft:#F6DEDB; --ok:#1D6A3A; --ok-soft:#DCEEE2; --warn:#7A5000; --warn-soft:#F4E7CC;
+  --focus:#1B5FD1; --tube-in:var(--bg);
+  --font:"Atkinson Hyperlegible Next","Atkinson Hyperlegible",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"Atkinson Hyperlegible Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --r-ctl:6px; --bar:3.25rem;
+  --chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2347525e' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#1A2027; --surface:#20272F; --raised:#283039;
+    --ink:#E3E7EB; --ink-2:#A7B1BB; --line:#353E48; --line-strong:#7C8792;
+    --primary:#6CC3D5; --primary-ink:#0E2A31; --primary-soft:#1F3A42;
+    --msg:#EFB33E; --quorum:#6CC3D5; --classic:#A7B1BB; --stream:#B99CE3; --exchange:#E3E7EB;
+    --danger:#F08A80; --danger-soft:#3E2523; --ok:#7CCB94; --ok-soft:#1D3526; --warn:#E9B45A; --warn-soft:#3A2F1A;
+    --focus:#8AB4FF; --chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a7b1bb' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#1A2027; --surface:#20272F; --raised:#283039;
+  --ink:#E3E7EB; --ink-2:#A7B1BB; --line:#353E48; --line-strong:#7C8792;
+  --primary:#6CC3D5; --primary-ink:#0E2A31; --primary-soft:#1F3A42;
+  --msg:#EFB33E; --quorum:#6CC3D5; --classic:#A7B1BB; --stream:#B99CE3; --exchange:#E3E7EB;
+  --danger:#F08A80; --danger-soft:#3E2523; --ok:#7CCB94; --ok-soft:#1D3526; --warn:#E9B45A; --warn-soft:#3A2F1A;
+  --focus:#8AB4FF; --chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a7b1bb' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); color-scheme:dark;
+}
+
+/* ---------- Base ---------- */
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);background:var(--surface);-webkit-font-smoothing:antialiased}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:0.5rem;top:-3rem;background:var(--raised);padding:0.5rem 0.75rem;z-index:20;border:1px solid var(--line-strong)}
+.skip:focus{top:0.5rem}
+code,.mono{font-family:var(--mono);font-size:0.875em}
+h1,h2,h3{margin:0;font-weight:700;letter-spacing:-0.005em}
+h2{font-size:1.25rem} h3{font-size:1rem}
+
+/* ---------- Shell ---------- */
+.app{display:grid;grid-template-rows:var(--bar) minmax(0,1fr);grid-template-columns:minmax(0,1fr);height:100dvh}
+.topbar{display:flex;align-items:center;gap:0.75rem;padding:0 0.75rem;border-bottom:1px solid var(--line);background:var(--surface);min-width:0;overflow:hidden}
+.brand{display:flex;align-items:center;gap:0.5rem;font-weight:700;white-space:nowrap}
+.brand svg{flex:none}
+.scenario{color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;padding-left:0.75rem;border-left:1px solid var(--line)}
+.spacer{flex:1}
+.ctl{display:inline-flex;align-items:center;gap:0.375rem;height:2.25rem;padding:0 0.625rem;border:1px solid var(--line-strong);border-radius:var(--r-ctl);background:var(--raised);cursor:pointer;white-space:nowrap}
+.ctl:hover{border-color:var(--ink-2)}
+.ctl.icon{width:2.25rem;justify-content:center;padding:0}
+.ctl.primary{background:var(--primary);color:var(--primary-ink);border-color:var(--primary)}
+.ctl[aria-pressed="true"]{background:var(--primary-soft);border-color:var(--primary)}
+select.ctl{appearance:none;padding:0 2.25rem 0 0.75rem;background-image:var(--chevron);background-repeat:no-repeat;background-position:right 0.75rem center;background-size:0.75rem 0.5rem}
+@media (forced-colors:active){select.ctl{appearance:auto;background-image:none;padding-right:0.5rem}}
+.simbar{display:flex;align-items:center;gap:0.375rem}
+.clock{font-family:var(--mono);font-variant-numeric:tabular-nums;min-width:5.5rem;text-align:right;color:var(--ink-2)}
+.vpick{font-weight:600}
+
+.main{display:grid;grid-template-columns:4.5rem 14rem minmax(0,1fr) 21rem;min-height:0}
+.rail{display:flex;flex-direction:column;gap:0.25rem;padding:0.5rem 0.375rem;border-right:1px solid var(--line);background:var(--surface)}
+.rail button{display:flex;flex-direction:column;align-items:center;gap:0.125rem;padding:0.5rem 0.125rem;border:0;border-radius:var(--r-ctl);background:none;cursor:pointer;font-size:0.75rem;color:var(--ink-2);min-height:3.25rem}
+.rail button:hover{color:var(--ink);background:var(--bg)}
+.rail button[aria-current="page"]{color:var(--ink);background:var(--primary-soft);box-shadow:inset 3px 0 0 var(--primary)}
+.rail .push{margin-top:auto}
+
+.palette{border-right:1px solid var(--line);padding:0.75rem;overflow:auto;background:var(--surface)}
+.palette h2{font-size:0.875rem;color:var(--ink-2);font-weight:600;margin:0 0 0.5rem}
+.palette h2:not(:first-child){margin-top:1.25rem}
+.pitem{display:flex;align-items:center;gap:0.625rem;width:100%;padding:0.5rem;margin-bottom:0.25rem;border:1px solid transparent;border-radius:var(--r-ctl);background:none;cursor:grab;text-align:left}
+.pitem:hover{border-color:var(--line-strong);background:var(--raised)}
+.pitem small{display:block;color:var(--ink-2);font-size:0.8125rem}
+.pitem svg{flex:none}
+
+.stage{display:grid;grid-template-rows:auto minmax(0,1fr) 12.5rem;min-height:0;background:var(--bg)}
+.stagebar{display:flex;align-items:center;gap:0.5rem;padding:0.5rem 0.75rem;border-bottom:1px solid var(--line);background:var(--surface)}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:var(--r-ctl);overflow:hidden}
+.seg button{border:0;background:var(--raised);padding:0.3rem 0.7rem;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--primary);color:var(--primary-ink)}
+.hint{color:var(--ink-2);font-size:0.875rem}
+.canvas{position:relative;min-height:0;overflow:hidden;
+  background-image:radial-gradient(var(--line) 1px,transparent 1.2px);background-size:22px 22px}
+.canvas svg{width:100%;height:100%;display:block}
+.listview{padding:1rem;overflow:auto;height:100%}
+
+/* SVG topology */
+.tube-o{fill:none;stroke:var(--line-strong);stroke-width:11;stroke-linecap:round}
+.tube-i{fill:none;stroke:var(--tube-in);stroke-width:6.5;stroke-linecap:round}
+.tube-dl .tube-o{stroke:var(--danger);stroke-dasharray:2 9;stroke-width:4}
+.tube-dl .tube-i{display:none}
+.bkey{font-family:var(--mono);font-size:11.5px;fill:var(--ink)}
+.bkey-bg{fill:var(--raised);stroke:var(--line-strong);stroke-width:1}
+.n-box{fill:var(--raised);stroke:var(--line-strong);stroke-width:1.25}
+.n-title{font-size:13.5px;font-weight:700;fill:var(--ink)}
+.n-sub{font-size:11.5px;fill:var(--ink-2)}
+.n-mono{font-family:var(--mono);font-size:11px;fill:var(--ink-2)}
+.ex{fill:var(--raised);stroke:var(--exchange);stroke-width:2}
+.q-body{fill:var(--raised);stroke-width:2}
+.q-quorum .q-body{stroke:var(--quorum)}
+.q-classic .q-body{stroke:var(--classic)}
+.q-stream .q-body{stroke:var(--stream)}
+.tag{font-size:11px;font-weight:600}
+.q-quorum .tag{fill:var(--quorum)} .q-classic .tag{fill:var(--classic)} .q-stream .tag{fill:var(--stream)}
+.tick{stroke:var(--stream);stroke-width:1}
+.cap{fill:var(--msg)}
+.cap-dl{fill:var(--danger)}
+.node{cursor:pointer}
+.node:focus{outline:none}
+.node:focus-visible .q-body,.node:focus-visible .n-box,.node:focus-visible .ex{stroke:var(--focus);stroke-width:3}
+.node.sel .q-body{stroke-width:3.5}
+.selring{fill:none;stroke:var(--primary);stroke-width:1.5;stroke-dasharray:4 3}
+
+.bottom{border-top:1px solid var(--line);background:var(--surface);display:grid;grid-template-rows:auto 1fr;min-height:0}
+.tabs{display:flex;gap:0.25rem;padding:0.375rem 0.75rem 0;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:none;padding:0.4rem 0.6rem;cursor:pointer;color:var(--ink-2);border-bottom:2px solid transparent}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--primary);font-weight:600}
+.trace{overflow:auto;font-size:0.875rem}
+.trace table{width:100%;border-collapse:collapse}
+.trace td{padding:0.25rem 0.75rem;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:top}
+.trace td:nth-child(1){font-family:var(--mono);color:var(--ink-2);width:6.5rem;font-variant-numeric:tabular-nums}
+.trace td:nth-child(2){width:7rem;font-weight:600}
+.trace td:nth-child(3){font-family:var(--mono);white-space:normal}
+.ev-dlx td:nth-child(2){color:var(--danger)} .ev-ack td:nth-child(2){color:var(--ok)}
+
+.inspector{border-left:1px solid var(--line);background:var(--surface);overflow:auto;padding:0.875rem 0.875rem 2rem}
+.ihead{display:flex;align-items:flex-start;gap:0.5rem;margin-bottom:0.25rem}
+.ihead h2{font-size:1.125rem;font-family:var(--mono);font-weight:600;word-break:break-all}
+.pill{display:inline-block;padding:0.05rem 0.45rem;border-radius:999px;font-size:0.8125rem;font-weight:600;border:1px solid currentColor}
+.pill.quorum{color:var(--quorum)} .pill.stream{color:var(--stream)}
+.isec{margin-top:1.125rem}
+.isec h3{font-size:0.875rem;color:var(--ink-2);font-weight:600;margin-bottom:0.375rem}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:0.25rem 0.75rem;font-size:0.875rem;margin:0}
+.kv dt{color:var(--ink-2)} .kv dd{margin:0}
+.args{width:100%;border-collapse:collapse;font-size:0.875rem}
+.args td{padding:0.375rem 0;border-bottom:1px solid var(--line);vertical-align:top}
+.args td:first-child{font-family:var(--mono);font-size:0.8125rem;padding-right:0.5rem;word-break:break-all}
+.args td:last-child{text-align:right;font-family:var(--mono);font-size:0.8125rem}
+.args .gate{display:block;font-family:var(--font);font-size:0.75rem;color:var(--ink-2);margin-top:0.125rem}
+.args tr.off td{color:var(--ink-2)}
+.args tr.off .k,.args tr.off .v{text-decoration:line-through;text-decoration-thickness:1px}
+.args tr.off .gate{color:var(--danger)}
+.notice{margin-top:0.75rem;padding:0.5rem 0.625rem;border-left:3px solid var(--warn);background:var(--warn-soft);font-size:0.875rem}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:0.5rem}
+.metric{border:1px solid var(--line);border-radius:var(--r-ctl);padding:0.5rem;background:var(--raised)}
+.metric b{display:block;font-size:1.25rem;font-variant-numeric:tabular-nums}
+.metric span{font-size:0.8125rem;color:var(--ink-2)}
+.spark{width:100%;height:2rem;display:block;margin-top:0.25rem}
+.spark polyline{fill:none;stroke:var(--primary);stroke-width:1.5}
+
+/* ---------- Other views ---------- */
+.view{min-height:0;overflow:auto}
+.view[hidden]{display:none!important}
+.main > .view:not(.stage){grid-column:2 / -1}
+.page{padding:1.25rem 1.5rem 3rem;max-width:72rem}
+.page > header{display:flex;flex-wrap:wrap;align-items:baseline;gap:0.5rem 1rem;margin-bottom:1rem}
+.page > header p{margin:0;color:var(--ink-2)}
+.chips{display:flex;flex-wrap:wrap;gap:0.375rem}
+.chip{border:1px solid var(--line-strong);border-radius:999px;padding:0.2rem 0.7rem;background:var(--raised);cursor:pointer;font-size:0.875rem}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.valchip{font-family:var(--mono);font-size:0.8125rem;border:1px solid var(--line);border-radius:4px;padding:0.1rem 0.4rem;background:var(--raised)}
+
+/* stream view */
+.band-wrap{position:relative;margin:1.5rem 0 4.5rem}
+.band{display:flex;height:4rem;border:2px solid var(--stream);border-radius:6px;overflow:hidden;background:var(--raised)}
+.seg-s{flex:1;border-right:1px solid var(--line);padding:0.375rem 0.5rem;font-size:0.8125rem;display:flex;flex-direction:column;justify-content:space-between;
+  background-image:repeating-linear-gradient(90deg,transparent 0 9px,var(--line) 9px 10px);background-size:10px 0.5rem;background-repeat:repeat-x;background-position:bottom}
+.seg-s b{font-family:var(--mono);font-weight:600}
+.seg-s.gone{background:var(--bg);color:var(--ink-2);border-right:2px dashed var(--danger)}
+.seg-s.head{background-color:var(--primary-soft)}
+.cursor{position:absolute;top:-0.5rem;bottom:-0.5rem;width:0;border-left:2px solid var(--ink)}
+.cursor span{position:absolute;top:100%;left:-1px;transform:translateY(0.5rem);white-space:nowrap;font-size:0.8125rem;background:var(--surface);border:1px solid var(--line-strong);border-radius:4px;padding:0.1rem 0.4rem}
+.cursor span code{color:var(--ink-2)}
+.cursor.c2 span{transform:translateY(2.35rem)}
+.retlabel{position:absolute;top:-1.6rem;font-size:0.8125rem;color:var(--danger)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr));gap:1rem}
+.panel{border:1px solid var(--line);background:var(--surface);border-radius:var(--r-ctl);padding:0.875rem}
+.panel h3{margin-bottom:0.5rem}
+.filters li{display:flex;justify-content:space-between;gap:0.75rem;padding:0.5rem 0;border-bottom:1px solid var(--line)}
+.filters li:last-child{border-bottom:0}
+.filters ul,.vlist ul{list-style:none;margin:0;padding:0}
+.filters .since{font-size:0.8125rem;color:var(--ink-2);white-space:nowrap}
+.filters li.off{color:var(--ink-2)} .filters li.off .since{color:var(--danger)}
+.part{display:grid;grid-template-columns:5.5rem 1fr auto;align-items:center;gap:0.75rem;padding:0.375rem 0}
+.minib{height:1.25rem;border:1.5px solid var(--stream);border-radius:4px;background:repeating-linear-gradient(90deg,var(--raised) 0 11px,var(--line) 11px 12px)}
+.sac{font-size:0.8125rem}
+.sac .on{color:var(--ok);font-weight:600}
+
+/* cluster view */
+.nodes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;position:relative}
+.nodecol{border:1px solid var(--line-strong);border-radius:var(--r-ctl);background:var(--surface);padding:0.875rem}
+.nodecol header{display:flex;justify-content:space-between;align-items:baseline;gap:0.5rem;margin-bottom:0.5rem}
+.nodecol h3{font-family:var(--mono);font-weight:600}
+.state{font-size:0.8125rem;font-weight:600}
+.state.up{color:var(--ok)} .state.down{color:var(--danger)}
+.nodecol.isolated{border-style:dashed;border-color:var(--danger);background:var(--bg)}
+.bar{height:0.5rem;border-radius:4px;background:var(--bg);border:1px solid var(--line);overflow:hidden;margin:0.15rem 0 0.5rem}
+.bar i{display:block;height:100%;background:var(--ink-2)}
+.res{font-size:0.8125rem;color:var(--ink-2)}
+.reps{list-style:none;margin:0.5rem 0 0;padding:0}
+.reps li{display:flex;justify-content:space-between;gap:0.5rem;padding:0.375rem 0;border-top:1px solid var(--line);font-size:0.875rem}
+.reps code{word-break:break-all}
+.role{font-weight:600;white-space:nowrap}
+.role.leader{color:var(--primary)} .role.follower{color:var(--ink-2)} .role.lost{color:var(--danger)}
+.status{display:flex;gap:0.75rem;align-items:flex-start;padding:0.75rem;border-left:3px solid var(--ok);background:var(--ok-soft);margin-bottom:1rem}
+.status.bad{border-left-color:var(--danger);background:var(--danger-soft)}
+.toolrow{display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;margin-bottom:1rem}
+.toolrow label{font-size:0.875rem;color:var(--ink-2)}
+
+/* versions view */
+.vlayout{display:grid;grid-template-columns:11rem 1fr;gap:1.5rem}
+.vindex{position:sticky;top:0;align-self:start}
+.vindex ol{list-style:none;margin:0;padding:0;border-left:2px solid var(--line)}
+.vindex a{display:block;padding:0.25rem 0.75rem;color:var(--ink-2);text-decoration:none;margin-left:-2px;border-left:2px solid transparent}
+.vindex a:hover{color:var(--ink)}
+.vindex a.cur{color:var(--ink);border-left-color:var(--primary);font-weight:700}
+.vsec{padding:1rem 0;border-bottom:1px solid var(--line);scroll-margin-top:1rem}
+.vsec header{display:flex;align-items:baseline;gap:0.75rem;margin-bottom:0.5rem}
+.vsec h3{font-size:1.5rem;font-family:var(--mono);font-weight:600}
+.vsec time{color:var(--ink-2)}
+.vsec .act{font-size:0.8125rem;font-weight:600;color:var(--primary);border:1px solid var(--primary);border-radius:999px;padding:0 0.5rem}
+.vlist li{display:grid;grid-template-columns:6.5rem 1fr;gap:0.75rem;padding:0.3rem 0}
+.area{font-size:0.8125rem;color:var(--ink-2)}
+.area.x{color:var(--danger)}
+.vsec.future{opacity:0.62}
+
+/* ---------- Responsive ---------- */
+@media (max-width:1100px){
+  .main{grid-template-columns:4.5rem minmax(0,1fr)}
+  .palette,.inspector{position:fixed;top:var(--bar);bottom:0;z-index:5;box-shadow:0 0 0 1px var(--line)}
+  .palette{left:4.5rem;width:15rem;transform:translateX(-120%);transition:transform .18s}
+  .inspector{right:0;width:min(22rem,100vw);transform:translateX(110%);transition:transform .18s}
+  body.show-palette .palette,body.show-inspector .inspector{transform:none}
+  .only-wide{display:none}
+  .scenario{display:none}
+}
+@media (min-width:1101px){ .only-narrow{display:none} }
+@media (max-width:720px){
+  :root{--bar:3rem}
+  .main{grid-template-columns:minmax(0,1fr)}
+  .main > .view:not(.stage){grid-column:1 / -1}
+  .rail{flex-direction:row;justify-content:space-around;border-right:0;border-top:1px solid var(--line);padding:0.25rem;order:3;position:fixed;bottom:0;left:0;right:0;height:3.75rem;z-index:6}
+  .rail button{flex:1;min-height:2.75rem;padding:0.25rem 0}
+  .rail button[aria-current="page"]{box-shadow:inset 0 3px 0 var(--primary)}
+  .rail .push,.rail .opt{display:none}
+  .main{padding-bottom:3.75rem}
+  .palette{left:0;width:100%;top:auto;bottom:3.75rem;max-height:55dvh;transform:translateY(110%);border-top:1px solid var(--line-strong)}
+  .inspector{left:0;right:0;width:auto;top:auto;bottom:3.75rem;max-height:65dvh;transform:translateY(110%);border-top:1px solid var(--line-strong);border-radius:12px 12px 0 0}
+  .inspector::before{content:"";display:block;width:2.5rem;height:4px;border-radius:2px;background:var(--line-strong);margin:0 auto 0.75rem}
+  .scenario,.clock,.hide-sm{display:none}
+  .topbar{gap:0.375rem;padding:0 0.5rem}
+  .stage{grid-template-rows:auto minmax(0,1fr) 9rem}
+  .canvas{overflow:auto;-webkit-overflow-scrolling:touch}
+  .canvas svg{width:780px;height:auto}
+  .page{padding:1rem}
+  .nodes{grid-template-columns:1fr}
+  .vlayout{grid-template-columns:1fr}
+  .vindex{position:static}
+  .vindex ol{display:flex;flex-wrap:wrap;border-left:0;gap:0.25rem}
+  .vindex a{border:1px solid var(--line);border-radius:4px;margin:0}
+  .vlist li{grid-template-columns:1fr;gap:0}
+}
+@media (prefers-reduced-motion:reduce){ *{transition:none!important} }
+@media (forced-colors:active){ .cap{fill:CanvasText} .rail button[aria-current="page"]{outline:2px solid Highlight} }
+</style>
+</head>
+<body>
+<a class="skip" href="#stage" data-i18n="skip">Zum Arbeitsbereich springen</a>
+<div class="app">
+
+  <!-- ===== Top bar ===== -->
+  <header class="topbar">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1.5" y="8" width="23" height="10" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="5" y="11" width="6" height="4" rx="2" fill="var(--msg)"/><rect x="13" y="11" width="6" height="4" rx="2" fill="var(--msg)"/></svg>
+      <span class="hide-sm">RabbitMQ Simulator</span>
+    </div>
+    <span class="scenario">Bestellungen – Retry &amp; Audit</span>
+    <span class="spacer"></span>
+    <div class="simbar" role="group" aria-label="Simulation">
+      <button class="ctl icon" id="btnPlay" aria-pressed="true" data-i18n-aria="pause" aria-label="Pause">
+        <svg id="icoPlay" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor"/></svg>
+      </button>
+      <button class="ctl icon hide-sm" id="btnStep" data-i18n-aria="step" aria-label="Einzelschritt">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5l9 7-9 7z" fill="currentColor"/><path d="M17 5h2v14h-2z" fill="currentColor"/></svg>
+      </button>
+      <label class="sr-only" for="speed" data-i18n="speed">Geschwindigkeit</label>
+      <select class="ctl" id="speed"><option>0.25×</option><option>0.5×</option><option selected>1×</option><option>2×</option><option>5×</option></select>
+      <span class="clock" id="clock" aria-live="off">00:00.000</span>
+    </div>
+    <label class="sr-only" for="version" data-i18n="version">RabbitMQ-Version</label>
+    <select class="ctl vpick" id="version" title="RabbitMQ-Version"></select>
+    <label class="sr-only" for="lang" data-i18n="language">Sprache</label>
+    <select class="ctl hide-sm" id="lang">
+      <option value="en">EN</option><option value="de" selected>DE</option><option value="es">ES</option>
+      <option value="it">IT</option><option value="fr">FR</option><option value="nl">NL</option>
+    </select>
+    <button class="ctl icon" id="btnTheme" aria-label="Darstellung: System" title="Darstellung">
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+    </button>
+  </header>
+
+  <div class="main">
+    <!-- ===== Nav rail / bottom nav ===== -->
+    <nav class="rail" aria-label="Bereiche">
+      <button data-view="topology" aria-current="page">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="12" r="2.5"/><path d="M12 8.5l3.5 3.5-3.5 3.5-3.5-3.5z"/><rect x="16.5" y="4" width="6" height="3.5" rx="1.75"/><rect x="16.5" y="16.5" width="6" height="3.5" rx="1.75"/><path d="M7.5 12h1M15 10.5l1.5-4.5M15 13.5l1.5 4.5"/></g></svg>
+        <span data-i18n="nav_topology">Topologie</span></button>
+      <button data-view="stream">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="8" width="19" height="8" rx="1.5"/><path d="M7 8v8M11.5 8v8M16 8v8"/></g></svg>
+        <span data-i18n="nav_stream">Stream</span></button>
+      <button data-view="cluster">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="4" width="7" height="7" rx="1"/><rect x="14.5" y="4" width="7" height="7" rx="1"/><rect x="8.5" y="14" width="7" height="7" rx="1"/><path d="M9.5 7.5h5M7 11l3 3M17 11l-3 3"/></g></svg>
+        <span data-i18n="nav_cluster">Cluster</span></button>
+      <button data-view="versions">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h13"/><circle cx="19" cy="15" r="0.5"/></g></svg>
+        <span data-i18n="nav_versions">Versionen</span></button>
+      <button class="push opt" data-view="topology" data-fake="1">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h6l2 2h8v12H4z"/></g></svg>
+        <span data-i18n="nav_scenarios">Szenarien</span></button>
+      <button class="opt" data-view="topology" data-fake="1">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></g></svg>
+        <span data-i18n="nav_settings">Einstellungen</span></button>
+    </nav>
+
+    <!-- ===== Palette ===== -->
+    <aside class="palette" id="palette" aria-labelledby="palH">
+      <h2 id="palH" data-i18n="palette">Bausteine</h2>
+      <button class="pitem"><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><rect x="1" y="3" width="26" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span><span data-i18n="p_producer">Producer</span><small>AMQP 0-9-1, AMQP 1.0, MQTT, STOMP</small></span></button>
+      <button class="pitem"><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><path d="M14 1l9 9-9 9-9-9z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Exchange<small>direct, fanout, topic, headers …</small></span></button>
+      <button class="pitem"><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><rect x="1" y="4" width="26" height="12" rx="6" fill="none" stroke="var(--quorum)" stroke-width="1.8"/></svg><span>Queue<small>classic, quorum</small></span></button>
+      <button class="pitem"><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><rect x="1" y="4" width="26" height="12" rx="2" fill="none" stroke="var(--stream)" stroke-width="1.8"/><path d="M8 4v12M14 4v12M20 4v12" stroke="var(--stream)" stroke-width="1"/></svg><span>Stream<small><span data-i18n="p_stream_sub">Stream, Super Stream</span></small></span></button>
+      <button class="pitem"><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><rect x="1" y="3" width="26" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 10h8" stroke="currentColor" stroke-width="1.6"/></svg><span><span data-i18n="p_consumer">Consumer</span><small>Prefetch, Ack-Modus, SAC</small></span></button>
+      <h2 data-i18n="p_rules">Regeln</h2>
+      <button class="pitem"><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><path d="M5 3h18v14H5z M9 8h10M9 12h6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Policy<small>Operator Policy, Limits</small></span></button>
+      <button class="pitem"><svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true"><path d="M2 10h24M20 5l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Shovel / Federation<small data-i18n="p_link_sub">zwischen vhosts und Clustern</small></span></button>
+    </aside>
+
+    <!-- ===== Topology view ===== -->
+    <section class="view stage" id="stage" data-viewpane="topology" aria-labelledby="topoH" tabindex="-1">
+      <div class="stagebar">
+        <h1 id="topoH" class="sr-only" data-i18n="nav_topology">Topologie</h1>
+        <button class="ctl only-narrow" id="btnPal" aria-controls="palette" aria-expanded="false"><span data-i18n="palette">Bausteine</span></button>
+        <div class="seg" role="group" aria-label="Ansicht">
+          <button aria-pressed="true" id="vGraph" data-i18n="view_graph">Diagramm</button>
+          <button aria-pressed="false" id="vList" data-i18n="view_list">Liste</button>
+        </div>
+        <span class="hint hide-sm" data-i18n="canvas_hint">Knoten anklicken oder mit Tab wählen, Enter öffnet den Inspektor.</span>
+        <span class="spacer"></span>
+        <button class="ctl only-narrow" id="btnInsp" aria-controls="inspector" aria-expanded="false"><span data-i18n="insp_title">Inspektor</span></button>
+      </div>
+
+      <div class="canvas" id="canvas">
+        <svg id="topo" viewBox="0 0 960 520" preserveAspectRatio="xMidYMid meet" role="group" aria-label="Topologie-Diagramm">
+          <!-- edges -->
+          <g id="edges">
+            <g class="tube"><path id="e-px" class="tube-o" d="M185 270 H268"/><path class="tube-i" d="M185 270 H268"/></g>
+            <g class="tube"><path id="e-xq1" class="tube-o" d="M300 238 C300 150 380 118 470 118"/><path class="tube-i" d="M300 238 C300 150 380 118 470 118"/></g>
+            <g class="tube"><path id="e-xq2" class="tube-o" d="M332 270 H470"/><path class="tube-i" d="M332 270 H470"/></g>
+            <g class="tube"><path id="e-xs1" class="tube-o" d="M300 302 C300 390 380 422 470 422"/><path class="tube-i" d="M300 302 C300 390 380 422 470 422"/></g>
+            <g class="tube"><path id="e-q1c1" class="tube-o" d="M672 118 H758"/><path class="tube-i" d="M672 118 H758"/></g>
+            <g class="tube"><path id="e-q2c2" class="tube-o" d="M672 270 H758"/><path class="tube-i" d="M672 270 H758"/></g>
+            <g class="tube"><path id="e-s1c3" class="tube-o" d="M672 422 C715 422 715 398 758 398"/><path class="tube-i" d="M672 422 C715 422 715 398 758 398"/></g>
+            <g class="tube"><path id="e-s1c4" class="tube-o" d="M672 422 C715 422 715 456 758 456"/><path class="tube-i" d="M672 422 C715 422 715 456 758 456"/></g>
+            <g class="tube tube-dl"><path id="e-dl" class="tube-o" d="M600 95 C600 50 650 38 712 38"/></g>
+            <!-- binding keys -->
+            <g><rect class="bkey-bg" x="330" y="128" width="122" height="20" rx="4"/><text class="bkey" x="391" y="142" text-anchor="middle">order.*.created</text></g>
+            <g><rect class="bkey-bg" x="368" y="252" width="64" height="20" rx="4"/><text class="bkey" x="400" y="266" text-anchor="middle">order.#</text></g>
+            <g><rect class="bkey-bg" x="356" y="398" width="24" height="20" rx="4"/><text class="bkey" x="368" y="412" text-anchor="middle">#</text></g>
+            <text class="n-sub" x="652" y="70" style="fill:var(--danger)">dead-letter</text>
+          </g>
+
+          <!-- nodes -->
+          <g class="node" tabindex="0" role="button" data-node="p1" aria-label="Producer order-service">
+            <rect class="n-box" x="25" y="240" width="160" height="60" rx="4"/>
+            <text class="n-title" x="38" y="263">order-service</text>
+            <text class="n-sub" x="38" y="282">120 msg/s, confirms</text>
+          </g>
+          <g class="node" tabindex="0" role="button" data-node="x1" aria-label="Exchange orders, Typ topic">
+            <path class="ex" d="M300 238 L332 270 L300 302 L268 270 Z"/>
+            <text x="300" y="275" text-anchor="middle" class="n-mono" style="fill:var(--ink);font-weight:600">#</text>
+            <text class="n-title" x="258" y="322" text-anchor="end">orders</text>
+            <text class="n-sub" x="258" y="338" text-anchor="end">topic</text>
+          </g>
+          <g class="node q-quorum sel" tabindex="0" role="button" data-node="q1" aria-label="Quorum Queue orders.billing" aria-pressed="true">
+            <text class="n-title" x="472" y="86">orders.billing</text>
+            <text class="tag" x="670" y="86" text-anchor="end">quorum</text>
+            <rect class="q-body" x="470" y="95" width="202" height="46" rx="23"/>
+            <g id="fill-q1"></g>
+            <text class="n-mono" x="472" y="160" id="lbl-q1">0 ready, 0 unacked</text>
+          </g>
+          <g class="node q-classic" tabindex="0" role="button" data-node="q2" aria-label="Classic Queue orders.audit">
+            <text class="n-title" x="472" y="238">orders.audit</text>
+            <text class="tag" x="670" y="238" text-anchor="end">classic</text>
+            <rect class="q-body" x="470" y="247" width="202" height="46" rx="23"/>
+            <g id="fill-q2"></g>
+            <text class="n-mono" x="472" y="312" id="lbl-q2">0 ready, 0 unacked</text>
+          </g>
+          <g class="node q-stream" tabindex="0" role="button" data-node="s1" aria-label="Stream orders.events">
+            <text class="n-title" x="472" y="390">orders.events</text>
+            <text class="tag" x="670" y="390" text-anchor="end">stream</text>
+            <rect class="q-body" x="470" y="399" width="202" height="46" rx="4"/>
+            <g id="ticks-s1"></g>
+            <text class="n-mono" x="472" y="464" id="lbl-s1">offset 0 … 0</text>
+          </g>
+          <g class="node q-quorum" tabindex="0" role="button" data-node="dlq" aria-label="Quorum Queue orders.billing.dlq">
+            <rect class="q-body" x="712" y="20" width="160" height="36" rx="18" style="stroke:var(--danger)"/>
+            <g id="fill-dlq"></g>
+            <text class="n-title" x="712" y="12" style="font-size:12.5px">orders.billing.dlq</text>
+          </g>
+          <g class="node" tabindex="0" role="button" data-node="c1" aria-label="Consumer billing-worker, 3 Instanzen">
+            <rect class="n-box" x="758" y="92" width="180" height="52" rx="4"/>
+            <text class="n-title" x="770" y="113">billing-worker ×3</text>
+            <text class="n-mono" x="770" y="132">prefetch 50, manual ack</text>
+          </g>
+          <g class="node" tabindex="0" role="button" data-node="c2" aria-label="Consumer audit-writer">
+            <rect class="n-box" x="758" y="244" width="180" height="52" rx="4"/>
+            <text class="n-title" x="770" y="265">audit-writer</text>
+            <text class="n-mono" x="770" y="284">prefetch 200, auto ack</text>
+          </g>
+          <g class="node" tabindex="0" role="button" data-node="c3" aria-label="Stream-Consumer analytics">
+            <rect class="n-box" x="758" y="378" width="180" height="40" rx="4"/>
+            <text class="n-title" x="770" y="395">analytics</text>
+            <text class="n-mono" x="770" y="411">offset: first</text>
+          </g>
+          <g class="node" tabindex="0" role="button" data-node="c4" aria-label="Stream-Consumer dashboard">
+            <rect class="n-box" x="758" y="436" width="180" height="40" rx="4"/>
+            <text class="n-title" x="770" y="453">dashboard</text>
+            <text class="n-mono" x="770" y="469">offset: next, filter eu</text>
+          </g>
+          <g id="caps"></g>
+        </svg>
+
+        <div class="listview" id="listview" hidden>
+          <table class="args" style="max-width:48rem">
+            <caption class="sr-only">Topologie als Liste</caption>
+            <thead><tr><th scope="col" style="text-align:left">Objekt</th><th scope="col" style="text-align:left">Typ</th><th scope="col" style="text-align:right">Verbindungen</th></tr></thead>
+            <tbody>
+              <tr><td>order-service</td><td>Producer</td><td>→ orders</td></tr>
+              <tr><td>orders</td><td>Exchange (topic)</td><td>→ orders.billing, orders.audit, orders.events</td></tr>
+              <tr><td>orders.billing</td><td>Queue (quorum)</td><td>→ billing-worker; DLX → orders.billing.dlq</td></tr>
+              <tr><td>orders.audit</td><td>Queue (classic)</td><td>→ audit-writer</td></tr>
+              <tr><td>orders.events</td><td>Stream</td><td>→ analytics, dashboard</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bottom">
+        <div class="tabs" role="tablist" aria-label="Unteres Panel">
+          <button role="tab" aria-selected="true" data-i18n="trace">Ereignisse</button>
+          <button role="tab" aria-selected="false" data-i18n="messages">Nachrichten</button>
+          <button role="tab" aria-selected="false" data-i18n="rates">Raten</button>
+          <button role="tab" aria-selected="false" data-i18n="lint">Hinweise (2)</button>
+        </div>
+        <div class="trace" role="tabpanel"><table><tbody id="trace"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- ===== Inspector ===== -->
+    <aside class="inspector" id="inspector" aria-labelledby="inspH" data-viewpane="topology">
+      <div class="ihead">
+        <h2 id="inspH">orders.billing</h2>
+        <span class="spacer"></span>
+        <span class="pill quorum">quorum</span>
+      </div>
+      <dl class="kv">
+        <dt data-i18n="vhost">vhost</dt><dd><code>/shop</code></dd>
+        <dt data-i18n="leader">Leader</dt><dd><code>rabbit@node-2</code></dd>
+        <dt data-i18n="members">Mitglieder</dt><dd>3 <span class="hint">(node-1, node-2, node-3)</span></dd>
+      </dl>
+
+      <div class="isec">
+        <h3 data-i18n="insp_metrics">Live-Werte</h3>
+        <div class="metrics">
+          <div class="metric"><span data-i18n="m_in">Eingang</span><b id="mIn">0</b><svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline id="spIn"/></svg></div>
+          <div class="metric"><span data-i18n="m_out">Zustellung</span><b id="mOut">0</b><svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline id="spOut"/></svg></div>
+          <div class="metric"><span data-i18n="m_ready">Bereit</span><b id="mReady">0</b></div>
+          <div class="metric"><span data-i18n="m_dl">Dead-lettered</span><b id="mDl">0</b></div>
+        </div>
+      </div>
+
+      <div class="isec">
+        <h3 data-i18n="insp_args">Argumente und Policies</h3>
+        <table class="args"><tbody id="argrows"></tbody></table>
+        <div class="notice" id="vnotice" hidden></div>
+      </div>
+    </aside>
+
+    <!-- ===== Stream view ===== -->
+    <section class="view" data-viewpane="stream" hidden aria-labelledby="stH">
+      <div class="page">
+        <header>
+          <h1 id="stH" style="font-size:1.5rem"><code style="font-size:1em">orders.events</code></h1>
+          <span class="pill stream">stream</span>
+          <p><span data-i18n="retention">Aufbewahrung</span>: <span class="valchip">x-max-age 7D</span> <span class="valchip">x-max-length-bytes 20GB</span> <span class="valchip">x-stream-max-segment-size-bytes 500MB</span></p>
+        </header>
+
+        <div class="band-wrap" role="img" aria-label="Log mit 6 Segmenten. Segment 1 durch Retention gelöscht. analytics liest ab Offset 48 120, dashboard am Ende bei Offset 112 904.">
+          <span class="retlabel" style="left:0" data-i18n="ret_cut">durch Retention gelöscht</span>
+          <div class="band">
+            <div class="seg-s gone"><b>0 – 24 999</b><span>seg 1</span></div>
+            <div class="seg-s"><b>25 000</b><span>seg 2</span></div>
+            <div class="seg-s"><b>48 000</b><span>seg 3</span></div>
+            <div class="seg-s"><b>71 000</b><span>seg 4</span></div>
+            <div class="seg-s"><b>94 000</b><span>seg 5</span></div>
+            <div class="seg-s head"><b>110 500</b><span data-i18n="active_seg">aktiv</span></div>
+          </div>
+          <div class="cursor" style="left:38%"><span>analytics <code>first → 48 120</code></span></div>
+          <div class="cursor c2" style="left:calc(100% - 2px)"><span style="right:0;left:auto">dashboard <code>next → 112 904</code></span></div>
+        </div>
+
+        <div class="grid2">
+          <div class="panel filters">
+            <h3 data-i18n="filters">Filter</h3>
+            <ul id="filterlist"></ul>
+          </div>
+          <div class="panel">
+            <h3 data-i18n="superstream">Super Stream <code>invoices</code></h3>
+            <div class="part"><code>invoices-0</code><div class="minib" style="width:92%"></div><span class="sac"><span class="on">aktiv</span> worker-a</span></div>
+            <div class="part"><code>invoices-1</code><div class="minib" style="width:71%"></div><span class="sac"><span class="on">aktiv</span> worker-b</span></div>
+            <div class="part"><code>invoices-2</code><div class="minib" style="width:84%"></div><span class="sac"><span class="on">aktiv</span> worker-a</span></div>
+            <p class="hint" style="margin:0.5rem 0 0" data-i18n="ss_hint">Routing per Hash auf <code>customer_id</code>. Single Active Consumer je Partition, worker-c wartet als Reserve.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Cluster view ===== -->
+    <section class="view" data-viewpane="cluster" hidden aria-labelledby="clH">
+      <div class="page">
+        <header>
+          <h1 id="clH" style="font-size:1.5rem" data-i18n="cluster_title">Cluster <code>shop-prod</code></h1>
+          <p id="metastore"></p>
+        </header>
+        <div class="toolrow">
+          <button class="ctl" id="btnPart">Partition aufheben</button>
+          <button class="ctl" data-i18n="stop_node">Node stoppen …</button>
+          <button class="ctl" data-i18n="add_node">Node hinzufügen</button>
+          <label for="strategy" data-i18n="strategy">Partition-Strategie</label>
+          <select class="ctl" id="strategy"><option>pause_minority</option><option>autoheal</option><option>ignore</option></select>
+        </div>
+        <div class="status bad" id="clStatus" role="status"></div>
+        <div class="nodes">
+          <div class="nodecol">
+            <header><h3>node-1</h3><span class="state up" data-i18n="running">läuft</span></header>
+            <div class="res">AZ <code>eu-a</code></div>
+            <div class="res">Memory 38 %</div><div class="bar"><i style="width:38%"></i></div>
+            <div class="res">Disk 22 %</div><div class="bar"><i style="width:22%"></i></div>
+            <ul class="reps">
+              <li><code>orders.billing</code><span class="role follower">Follower</span></li>
+              <li><code>orders.events</code><span class="role leader">Leader</span></li>
+              <li><code>orders.audit</code><span class="role">classic</span></li>
+            </ul>
+          </div>
+          <div class="nodecol">
+            <header><h3>node-2</h3><span class="state up" data-i18n="running">läuft</span></header>
+            <div class="res">AZ <code>eu-b</code></div>
+            <div class="res">Memory 41 %</div><div class="bar"><i style="width:41%"></i></div>
+            <div class="res">Disk 25 %</div><div class="bar"><i style="width:25%"></i></div>
+            <ul class="reps">
+              <li><code>orders.billing</code><span class="role leader">Leader · Term 7</span></li>
+              <li><code>orders.events</code><span class="role follower">Replica</span></li>
+            </ul>
+          </div>
+          <div class="nodecol isolated" id="n3">
+            <header><h3>node-3</h3><span class="state down" id="n3state" data-i18n="isolated">isoliert</span></header>
+            <div class="res">AZ <code>eu-c</code></div>
+            <div class="res">Memory 36 %</div><div class="bar"><i style="width:36%"></i></div>
+            <div class="res">Disk 24 %</div><div class="bar"><i style="width:24%"></i></div>
+            <ul class="reps">
+              <li><code>orders.billing</code><span class="role lost" id="n3r1">nicht erreichbar</span></li>
+              <li><code>orders.events</code><span class="role lost" id="n3r2">nicht erreichbar</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Versions view ===== -->
+    <section class="view" data-viewpane="versions" hidden aria-labelledby="vH">
+      <div class="page">
+        <header>
+          <h1 id="vH" style="font-size:1.5rem" data-i18n="versions_title">Was ist neu in welcher Version</h1>
+          <p data-i18n="versions_sub">Nur Versionen mit neuen Funktionen. Ausgegraut: neuer als die gewählte Version.</p>
+        </header>
+        <div class="chips" role="group" aria-label="Bereich filtern" id="vfilter" style="margin-bottom:1rem"></div>
+        <div class="vlayout">
+          <nav class="vindex" aria-label="Versionen"><ol id="vindex"></ol></nav>
+          <div id="vbody"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+/* ================= Data ================= */
+const VERSIONS = ["3.5","3.6","3.7","3.8","3.9","3.10","3.11","3.12","3.13","4.0","4.1","4.2","4.3","4.4"];
+const vnum = v => { const [a,b] = v.split(".").map(Number); return a*100+b; };
+
+const VDATA = [
+ ["3.5","03/2015",[["q","Priority Queues im Core (x-max-priority)"]]],
+ ["3.6","12/2015",[["q","Lazy Queues (x-queue-mode: lazy)"],["c","Queue-Master-Locator"]]],
+ ["3.7","11/2017",[["o","rabbitmq.conf (neues Format), Peer Discovery"],["o","Operator Policies, vhost-Limits"],["q","x-overflow: reject-publish"],["o","Topic-Autorisierung"]]],
+ ["3.8","10/2019",[["q","Quorum Queues (Raft), x-delivery-limit"],["q","Single Active Consumer"],["q","x-overflow: reject-publish-dlx"],["o","Feature Flags, Prometheus, OAuth 2"]]],
+ ["3.9","07/2021",[["s","Streams: Append-only-Log, Offsets, Retention"],["p","Stream-Protokoll"],["c","Föderation für Quorum Queues"]]],
+ ["3.10","05/2022",[["q","Quorum Queues: Message-TTL"],["q","Quorum Queues: at-least-once Dead Lettering"],["q","Classic Queues v2 (opt-in)"],["q","Headers: any-with-x / all-with-x"]]],
+ ["3.11","09/2022",[["s","Super Streams (Partitionen)"],["s","Single Active Consumer für Streams"],["o","Default-Queue-Typ pro vhost"]]],
+ ["3.12","06/2023",[["p","Native MQTT"],["q","Consumer-Timeout pro Queue und Consumer"],["o","Policies je Queue-Typ"]]],
+ ["3.13","02/2024",[["c","Khepri (experimentell)"],["p","MQTT 5"],["s","Stream-Filter (Bloom)"],["x","Deprecated: Classic Mirroring, Global QoS"]]],
+ ["4.0","09/2024",[["p","AMQP 1.0 als Core-Protokoll"],["q","Quorum Queues: 2 Prioritätsstufen, delivery-limit 20"],["q","Exchange x-local-random"],["x","Entfernt: Classic Mirrored Queues"]]],
+ ["4.1","04/2025",[["s","AMQP 1.0 Filter Expressions"],["q","Quorum Queues: schnellere Log-Reads"],["o","rabbitmqadmin v2"]]],
+ ["4.2","10/2025",[["s","SQL-Filter für Streams"],["c","Khepri ist Default"],["p","Direct Reply-To für AMQP 1.0"],["o","Lokale Shovels, Message Interceptors"]]],
+ ["4.3","04/2026",[["q","Quorum Queues: 32 Prioritäten, Delayed Retries"],["q","x-consumer-timeout für Quorum Queues"],["c","Khepri einziger Metadaten-Store"],["x","Entfernt: Mnesia, pause_minority, autoheal, CQv1"]]],
+ ["4.4","10/2026",[["q","Verzögerte und Deferred Messages (QQ)"],["c","AZ-Placement für QQ-Mitglieder"],["s","x-stream-initial-offset"],["p","Native STOMP, Connection Uniqueness"]]]
+];
+
+const ARGS = [ // key, value, since, removed, note
+ ["x-queue-type","quorum","3.8"],
+ ["x-delivery-limit","20","3.8",null,"Default 20 ab 4.0"],
+ ["x-dead-letter-exchange","orders.dlx","3.8"],
+ ["x-dead-letter-strategy","at-least-once","3.10"],
+ ["x-overflow","reject-publish","3.8"],
+ ["x-max-priority","32","4.0",null,"2 Stufen in 4.0–4.2, 32 ab 4.3"],
+ ["x-delayed-retry-type","failed","4.3"],
+ ["x-delayed-retry-min","1s","4.3"],
+ ["x-consumer-timeout","30m","4.3"],
+ ["x-member-placement-tag","az","4.4"],
+ ["x-queue-mode","lazy","3.6","3.12","wirkungslos (nur classic, bis 3.11)"]
+];
+
+const FILTERS = [
+ ["Bloom-Filter","x-stream-filter-value = eu","3.13"],
+ ["AMQP 1.0 Property-Filter","subject = order.eu.created","4.1"],
+ ["SQL-Filter","properties.subject LIKE 'order.%' AND region IN ('eu','uk')","4.2"],
+ ["Start-Offset der Queue","x-stream-initial-offset = 25000","4.4"]
+];
+
+/* ================= i18n (UI-Chrome) ================= */
+const I18N = {
+ en:{make_partition:"Isolate node-3",skip:"Skip to workspace",nav_topology:"Topology",nav_stream:"Stream",nav_cluster:"Cluster",nav_versions:"Versions",nav_scenarios:"Scenarios",nav_settings:"Settings",speed:"Speed",version:"RabbitMQ version",language:"Language",pause:"Pause",play:"Play",step:"Step",palette:"Building blocks",p_producer:"Producer",p_consumer:"Consumer",p_stream_sub:"Stream, super stream",p_rules:"Rules",p_link_sub:"between vhosts and clusters",view_graph:"Diagram",view_list:"List",canvas_hint:"Click a node or tab to it, Enter opens the inspector.",insp_title:"Inspector",trace:"Events",messages:"Messages",rates:"Rates",lint:"Hints (2)",vhost:"vhost",leader:"Leader",members:"Members",insp_metrics:"Live values",m_in:"Incoming",m_out:"Delivered",m_ready:"Ready",m_dl:"Dead-lettered",insp_args:"Arguments and policies",retention:"Retention",ret_cut:"removed by retention",active_seg:"active",filters:"Filters",superstream:"Super stream invoices",ss_hint:"Hash routing on customer_id. Single active consumer per partition, worker-c waits as standby.",cluster_title:"Cluster shop-prod",partition:"Partition: node-3 isolated",heal:"Heal partition",stop_node:"Stop node …",add_node:"Add node",strategy:"Partition strategy",running:"running",isolated:"isolated",versions_title:"What's new in which version",versions_sub:"Only versions with new features. Dimmed: newer than the selected version.",since:"since",removed:"removed in",unreachable:"unreachable",all:"All",area_q:"Queues",area_s:"Streams",area_p:"Protocols",area_c:"Cluster",area_o:"Operations",area_x:"Removed",selected:"selected"},
+ de:{make_partition:"node-3 isolieren",skip:"Zum Arbeitsbereich springen",nav_topology:"Topologie",nav_stream:"Stream",nav_cluster:"Cluster",nav_versions:"Versionen",nav_scenarios:"Szenarien",nav_settings:"Einstellungen",speed:"Geschwindigkeit",version:"RabbitMQ-Version",language:"Sprache",pause:"Pause",play:"Abspielen",step:"Einzelschritt",palette:"Bausteine",p_producer:"Producer",p_consumer:"Consumer",p_stream_sub:"Stream, Super Stream",p_rules:"Regeln",p_link_sub:"zwischen vhosts und Clustern",view_graph:"Diagramm",view_list:"Liste",canvas_hint:"Knoten anklicken oder mit Tab wählen, Enter öffnet den Inspektor.",insp_title:"Inspektor",trace:"Ereignisse",messages:"Nachrichten",rates:"Raten",lint:"Hinweise (2)",vhost:"vhost",leader:"Leader",members:"Mitglieder",insp_metrics:"Live-Werte",m_in:"Eingang",m_out:"Zustellung",m_ready:"Bereit",m_dl:"Dead-lettered",insp_args:"Argumente und Policies",retention:"Aufbewahrung",ret_cut:"durch Retention gelöscht",active_seg:"aktiv",filters:"Filter",superstream:"Super Stream invoices",ss_hint:"Routing per Hash auf customer_id. Single Active Consumer je Partition, worker-c wartet als Reserve.",cluster_title:"Cluster shop-prod",partition:"Partition: node-3 isoliert",heal:"Partition aufheben",stop_node:"Node stoppen …",add_node:"Node hinzufügen",strategy:"Partition-Strategie",running:"läuft",isolated:"isoliert",versions_title:"Was ist neu in welcher Version",versions_sub:"Nur Versionen mit neuen Funktionen. Ausgegraut: neuer als die gewählte Version.",since:"ab",removed:"entfernt in",unreachable:"nicht erreichbar",all:"Alle",area_q:"Queues",area_s:"Streams",area_p:"Protokolle",area_c:"Cluster",area_o:"Betrieb",area_x:"Entfernt",selected:"gewählt"},
+ es:{make_partition:"Aislar node-3",skip:"Ir al área de trabajo",nav_topology:"Topología",nav_stream:"Stream",nav_cluster:"Clúster",nav_versions:"Versiones",nav_scenarios:"Escenarios",nav_settings:"Ajustes",speed:"Velocidad",version:"Versión de RabbitMQ",language:"Idioma",pause:"Pausa",play:"Reproducir",step:"Paso",palette:"Componentes",p_producer:"Productor",p_consumer:"Consumidor",p_stream_sub:"Stream, super stream",p_rules:"Reglas",p_link_sub:"entre vhosts y clústeres",view_graph:"Diagrama",view_list:"Lista",canvas_hint:"Haz clic en un nodo o usa Tab; Intro abre el inspector.",insp_title:"Inspector",trace:"Eventos",messages:"Mensajes",rates:"Tasas",lint:"Avisos (2)",vhost:"vhost",leader:"Líder",members:"Miembros",insp_metrics:"Valores en vivo",m_in:"Entrada",m_out:"Entregados",m_ready:"Listos",m_dl:"Dead-lettered",insp_args:"Argumentos y políticas",retention:"Retención",ret_cut:"eliminado por retención",active_seg:"activo",filters:"Filtros",superstream:"Super stream invoices",ss_hint:"Enrutado por hash sobre customer_id. Un consumidor activo por partición; worker-c espera en reserva.",cluster_title:"Clúster shop-prod",partition:"Partición: node-3 aislado",heal:"Resolver partición",stop_node:"Detener nodo …",add_node:"Añadir nodo",strategy:"Estrategia de partición",running:"en marcha",isolated:"aislado",versions_title:"Novedades por versión",versions_sub:"Solo versiones con funciones nuevas. Atenuadas: más nuevas que la versión elegida.",since:"desde",removed:"eliminado en",unreachable:"inaccesible",all:"Todo",area_q:"Queues",area_s:"Streams",area_p:"Protocolos",area_c:"Clúster",area_o:"Operación",area_x:"Eliminado",selected:"elegida"},
+ it:{make_partition:"Isola node-3",skip:"Vai all'area di lavoro",nav_topology:"Topologia",nav_stream:"Stream",nav_cluster:"Cluster",nav_versions:"Versioni",nav_scenarios:"Scenari",nav_settings:"Impostazioni",speed:"Velocità",version:"Versione RabbitMQ",language:"Lingua",pause:"Pausa",play:"Avvia",step:"Passo",palette:"Componenti",p_producer:"Producer",p_consumer:"Consumer",p_stream_sub:"Stream, super stream",p_rules:"Regole",p_link_sub:"tra vhost e cluster",view_graph:"Diagramma",view_list:"Elenco",canvas_hint:"Clicca un nodo o usa Tab; Invio apre l'ispettore.",insp_title:"Ispettore",trace:"Eventi",messages:"Messaggi",rates:"Tassi",lint:"Suggerimenti (2)",vhost:"vhost",leader:"Leader",members:"Membri",insp_metrics:"Valori in tempo reale",m_in:"In ingresso",m_out:"Consegnati",m_ready:"Pronti",m_dl:"Dead-lettered",insp_args:"Argomenti e policy",retention:"Conservazione",ret_cut:"rimosso dalla retention",active_seg:"attivo",filters:"Filtri",superstream:"Super stream invoices",ss_hint:"Routing hash su customer_id. Un consumer attivo per partizione; worker-c attende di riserva.",cluster_title:"Cluster shop-prod",partition:"Partizione: node-3 isolato",heal:"Risolvi partizione",stop_node:"Arresta nodo …",add_node:"Aggiungi nodo",strategy:"Strategia di partizione",running:"attivo",isolated:"isolato",versions_title:"Novità per versione",versions_sub:"Solo versioni con nuove funzioni. Attenuate: più recenti della versione scelta.",since:"da",removed:"rimosso in",unreachable:"non raggiungibile",all:"Tutto",area_q:"Queues",area_s:"Streams",area_p:"Protocolli",area_c:"Cluster",area_o:"Operatività",area_x:"Rimosso",selected:"scelta"},
+ fr:{make_partition:"Isoler node-3",skip:"Aller à l'espace de travail",nav_topology:"Topologie",nav_stream:"Stream",nav_cluster:"Cluster",nav_versions:"Versions",nav_scenarios:"Scénarios",nav_settings:"Réglages",speed:"Vitesse",version:"Version de RabbitMQ",language:"Langue",pause:"Pause",play:"Lire",step:"Pas à pas",palette:"Composants",p_producer:"Producteur",p_consumer:"Consommateur",p_stream_sub:"Stream, super stream",p_rules:"Règles",p_link_sub:"entre vhosts et clusters",view_graph:"Diagramme",view_list:"Liste",canvas_hint:"Cliquez sur un nœud ou utilisez Tab ; Entrée ouvre l'inspecteur.",insp_title:"Inspecteur",trace:"Événements",messages:"Messages",rates:"Débits",lint:"Conseils (2)",vhost:"vhost",leader:"Leader",members:"Membres",insp_metrics:"Valeurs en direct",m_in:"Entrants",m_out:"Livrés",m_ready:"Prêts",m_dl:"Dead-lettered",insp_args:"Arguments et policies",retention:"Rétention",ret_cut:"supprimé par la rétention",active_seg:"actif",filters:"Filtres",superstream:"Super stream invoices",ss_hint:"Routage par hachage sur customer_id. Un consommateur actif par partition ; worker-c attend en réserve.",cluster_title:"Cluster shop-prod",partition:"Partition : node-3 isolé",heal:"Résoudre la partition",stop_node:"Arrêter un nœud …",add_node:"Ajouter un nœud",strategy:"Stratégie de partition",running:"actif",isolated:"isolé",versions_title:"Nouveautés par version",versions_sub:"Uniquement les versions avec de nouvelles fonctions. Atténuées : plus récentes que la version choisie.",since:"depuis",removed:"supprimé en",unreachable:"injoignable",all:"Tout",area_q:"Queues",area_s:"Streams",area_p:"Protocoles",area_c:"Cluster",area_o:"Exploitation",area_x:"Supprimé",selected:"choisie"},
+ nl:{make_partition:"node-3 isoleren",skip:"Naar werkruimte",nav_topology:"Topologie",nav_stream:"Stream",nav_cluster:"Cluster",nav_versions:"Versies",nav_scenarios:"Scenario's",nav_settings:"Instellingen",speed:"Snelheid",version:"RabbitMQ-versie",language:"Taal",pause:"Pauze",play:"Afspelen",step:"Stap",palette:"Bouwstenen",p_producer:"Producer",p_consumer:"Consumer",p_stream_sub:"Stream, super stream",p_rules:"Regels",p_link_sub:"tussen vhosts en clusters",view_graph:"Diagram",view_list:"Lijst",canvas_hint:"Klik op een knoop of gebruik Tab; Enter opent de inspector.",insp_title:"Inspector",trace:"Gebeurtenissen",messages:"Berichten",rates:"Snelheden",lint:"Tips (2)",vhost:"vhost",leader:"Leader",members:"Leden",insp_metrics:"Live waarden",m_in:"Binnenkomend",m_out:"Afgeleverd",m_ready:"Klaar",m_dl:"Dead-lettered",insp_args:"Argumenten en policies",retention:"Bewaartermijn",ret_cut:"verwijderd door retentie",active_seg:"actief",filters:"Filters",superstream:"Super stream invoices",ss_hint:"Hash-routing op customer_id. Eén actieve consumer per partitie; worker-c wacht als reserve.",cluster_title:"Cluster shop-prod",partition:"Partitie: node-3 geïsoleerd",heal:"Partitie opheffen",stop_node:"Node stoppen …",add_node:"Node toevoegen",strategy:"Partitiestrategie",running:"actief",isolated:"geïsoleerd",versions_title:"Nieuw per versie",versions_sub:"Alleen versies met nieuwe functies. Gedimd: nieuwer dan de gekozen versie.",since:"vanaf",removed:"verwijderd in",unreachable:"onbereikbaar",all:"Alles",area_q:"Queues",area_s:"Streams",area_p:"Protocollen",area_c:"Cluster",area_o:"Beheer",area_x:"Verwijderd",selected:"gekozen"}
+};
+let lang = "de";
+const t = k => (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
+
+/* ================= State ================= */
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+let version = "4.2";
+let vFilter = "all";
+let partitioned = true;
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ================= Version selector ================= */
+const vsel = $("#version");
+VERSIONS.forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = "RabbitMQ " + v; if (v === version) o.selected = true; vsel.append(o); });
+vsel.addEventListener("change", () => { version = vsel.value; renderAll(); });
+
+function avail(since, removed){
+  if (vnum(version) < vnum(since)) return {ok:false, why:`${t("since")} ${since}`};
+  if (removed && vnum(version) >= vnum(removed)) return {ok:false, why:`${t("removed")} ${removed}`};
+  return {ok:true, why:`${t("since")} ${since}`};
+}
+
+function renderArgs(){
+  const tb = $("#argrows"); tb.innerHTML = "";
+  let off = 0;
+  const qqAvail = vnum(version) >= vnum("3.8");
+  ARGS.forEach(([k,val,since,removed,note]) => {
+    const a = avail(since, removed); if (!a.ok) off++;
+    const tr = document.createElement("tr"); if (!a.ok) tr.className = "off";
+    tr.innerHTML = `<td><span class="k">${k}</span><span class="gate">${a.why}${note ? ". " + note : ""}</span></td><td><span class="v">${val}</span></td>`;
+    tb.append(tr);
+  });
+  const n = $("#vnotice");
+  if (!qqAvail){ n.hidden = false; n.textContent = `Quorum Queues gibt es erst ab 3.8. In ${version} würde diese Queue als classic angelegt – der Simulator markiert das Szenario als nicht kompatibel.`; }
+  else if (off){ n.hidden = false; n.textContent = `${off} Einstellungen wirken in RabbitMQ ${version} nicht. Sie bleiben im Szenario gespeichert und sind durchgestrichen.`; }
+  else n.hidden = true;
+}
+
+function renderFilters(){
+  const ul = $("#filterlist"); ul.innerHTML = "";
+  FILTERS.forEach(([name,expr,since]) => {
+    const a = avail(since);
+    const li = document.createElement("li"); if (!a.ok) li.className = "off";
+    li.innerHTML = `<span>${name}<br><code>${expr}</code></span><span class="since">${a.why}</span>`;
+    ul.append(li);
+  });
+}
+
+function renderCluster(){
+  const v = vnum(version);
+  const store = v >= 403 ? "Khepri (einziger Metadaten-Store)" : v >= 402 ? "Khepri (Default für neue Cluster)" : v >= 313 ? "Mnesia (Khepri experimentell verfügbar)" : "Mnesia";
+  $("#metastore").innerHTML = `Metadaten: <strong>${store}</strong>. 3 Nodes, Quorum-Größe 3.`;
+  const st = $("#strategy");
+  st.disabled = v >= 403;
+  st.title = v >= 403 ? "Ab 4.3 entfernt: Khepri/Raft entscheidet über die Mehrheit" : "";
+  const s = $("#clStatus");
+  if (partitioned){
+    s.className = "status bad";
+    s.innerHTML = `<div><strong>node-3 ist vom Cluster getrennt.</strong><br>orders.billing bleibt verfügbar: 2 von 3 Mitgliedern bilden das Quorum, Leader auf node-2. ` +
+      (v >= 403 ? "node-3 lehnt Schreibzugriffe auf Metadaten ab (keine Raft-Mehrheit)." : `Strategie <code>${st.value}</code>: node-3 pausiert, Clients dort werden getrennt.`) + `</div>`;
+  } else {
+    s.className = "status";
+    s.innerHTML = `<div><strong>Alle Nodes verbunden.</strong><br>orders.billing hat 3 von 3 Mitgliedern online, Leader auf node-2.</div>`;
+  }
+  $("#n3").classList.toggle("isolated", partitioned);
+  $("#n3state").className = "state " + (partitioned ? "down" : "up");
+  $("#n3state").textContent = partitioned ? t("isolated") : t("running");
+  ["#n3r1","#n3r2"].forEach((id,i) => { const e = $(id); e.className = "role " + (partitioned ? "lost" : "follower"); e.textContent = partitioned ? t("unreachable") : (i ? "Replica" : "Follower"); });
+  $("#btnPart").textContent = partitioned ? t("heal") : t("make_partition");
+}
+$("#btnPart").addEventListener("click", () => { partitioned = !partitioned; renderCluster(); });
+$("#strategy").addEventListener("change", renderCluster);
+
+function renderVersions(){
+  const areas = ["all","q","s","p","c","o","x"];
+  const f = $("#vfilter"); f.innerHTML = "";
+  areas.forEach(a => {
+    const b = document.createElement("button"); b.className = "chip"; b.setAttribute("aria-pressed", a === vFilter);
+    b.textContent = a === "all" ? t("all") : t("area_" + a);
+    b.onclick = () => { vFilter = a; renderVersions(); };
+    f.append(b);
+  });
+  const idx = $("#vindex"), body = $("#vbody"); idx.innerHTML = ""; body.innerHTML = "";
+  VDATA.forEach(([v,date,items]) => {
+    const shown = items.filter(([a]) => vFilter === "all" || a === vFilter);
+    if (!shown.length) return;
+    const li = document.createElement("li");
+    li.innerHTML = `<a href="#v-${v}" class="${v === version ? "cur" : ""}">${v}</a>`;
+    idx.append(li);
+    const sec = document.createElement("section");
+    sec.className = "vsec" + (vnum(v) > vnum(version) ? " future" : ""); sec.id = "v-" + v;
+    sec.innerHTML = `<header><h3>${v}</h3><time>${date}</time>${v === version ? `<span class="act">${t("selected")}</span>` : ""}</header>
+      <ul class="vlist">${shown.map(([a,txt]) => `<li><span class="area ${a}">${t("area_" + a)}</span><span>${txt}</span></li>`).join("")}</ul>`;
+    body.append(sec);
+  });
+}
+
+/* ================= i18n apply ================= */
+function applyLang(){
+  document.documentElement.lang = lang;
+  $$("[data-i18n]").forEach(el => { el.textContent = t(el.dataset.i18n); });
+  $$("[data-i18n-aria]").forEach(el => el.setAttribute("aria-label", t(el.dataset.i18nAria)));
+  renderAll();
+}
+$("#lang").addEventListener("change", e => { lang = e.target.value; applyLang(); });
+
+/* ================= Theme ================= */
+const themes = ["system","light","dark"]; let ti = 0;
+$("#btnTheme").addEventListener("click", () => {
+  ti = (ti + 1) % 3; const m = themes[ti];
+  if (m === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.dataset.theme = m;
+  $("#btnTheme").setAttribute("aria-label", "Darstellung: " + ({system:"System",light:"Hell",dark:"Dunkel"})[m]);
+});
+
+/* ================= Navigation ================= */
+$$(".rail button").forEach(b => b.addEventListener("click", () => {
+  if (b.dataset.fake) return;
+  const v = b.dataset.view;
+  $$(".rail button").forEach(x => x.removeAttribute("aria-current"));
+  b.setAttribute("aria-current","page");
+  $$("[data-viewpane]").forEach(p => p.hidden = p.dataset.viewpane !== v);
+  $("#palette").hidden = v !== "topology";
+  document.body.classList.remove("show-palette","show-inspector");
+  if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
+}));
+function routeFromHash(){ const v = location.hash.slice(1); const b = document.querySelector(`.rail button[data-view="${v}"]:not([data-fake])`); if (b) b.click(); }
+addEventListener("hashchange", routeFromHash);
+function toggleDrawer(cls, btn){
+  const on = !document.body.classList.contains(cls);
+  document.body.classList.remove("show-palette","show-inspector");
+  if (on) document.body.classList.add(cls);
+  $$("#btnPal,#btnInsp").forEach(b => b.setAttribute("aria-expanded", "false"));
+  btn.setAttribute("aria-expanded", on);
+}
+$("#btnPal").addEventListener("click", e => toggleDrawer("show-palette", e.currentTarget));
+$("#btnInsp").addEventListener("click", e => toggleDrawer("show-inspector", e.currentTarget));
+$("#vGraph").addEventListener("click", () => { $("#topo").style.display=""; $("#listview").hidden = true; $("#vGraph").setAttribute("aria-pressed","true"); $("#vList").setAttribute("aria-pressed","false"); });
+$("#vList").addEventListener("click", () => { $("#topo").style.display="none"; $("#listview").hidden = false; $("#vGraph").setAttribute("aria-pressed","false"); $("#vList").setAttribute("aria-pressed","true"); });
+$$(".node").forEach(n => {
+  const sel = () => { $$(".node").forEach(x => { x.classList.remove("sel"); x.removeAttribute("aria-pressed"); }); n.classList.add("sel"); n.setAttribute("aria-pressed","true");
+    if (matchMedia("(max-width:1100px)").matches) toggleDrawer("show-inspector", $("#btnInsp")); };
+  n.addEventListener("click", sel);
+  n.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sel(); } });
+});
+
+/* ================= Mini simulation (mock only) ================= */
+const SVGNS = "http://www.w3.org/2000/svg";
+const paths = {}; ["e-px","e-xq1","e-xq2","e-xs1","e-q1c1","e-q2c2","e-s1c3","e-s1c4","e-dl"].forEach(id => paths[id] = document.getElementById(id));
+const lens = {}; for (const k in paths) lens[k] = paths[k].getTotalLength();
+const Q = { q1:{ready:0,unacked:0}, q2:{ready:0,unacked:0}, dlq:{ready:0} };
+let offset = 0, cursorA = 0, cursorB = 0;
+let simT = 0, playing = !reduced, speed = 1, last = performance.now(), spawnAcc = 0, deliverAcc = 0, seq = 0;
+let inCount = 0, outCount = 0, dlCount = 0; const histIn = [], histOut = []; let rateAcc = 0, inWin = 0, outWin = 0;
+const caps = []; // {path, t, dur, el, onDone}
+const KEYS = ["order.eu.created","order.us.created","order.eu.cancelled","order.uk.created"];
+const match = (pat, rk) => new RegExp("^" + pat.replace(/\./g,"\\.").replace(/\*/g,"[^.]+").replace(/\\\.#/g,"(\\..+)?").replace(/^#$/,".*") + "$").test(rk);
+
+function capsule(pathId, dur, cls, onDone){
+  if (reduced){ onDone && onDone(); return; }
+  const el = document.createElementNS(SVGNS,"rect");
+  el.setAttribute("width",14); el.setAttribute("height",7); el.setAttribute("rx",3.5);
+  el.setAttribute("class", cls || "cap");
+  $("#caps").append(el);
+  caps.push({path:pathId, t:0, dur, el, onDone});
+}
+function trace(type, detail, cls){
+  const tb = $("#trace"); const tr = document.createElement("tr"); if (cls) tr.className = cls;
+  const s = (simT/1000);
+  tr.innerHTML = `<td>${String(Math.floor(s/60)).padStart(2,"0")}:${(s%60).toFixed(3).padStart(6,"0")}</td><td>${type}</td><td>${detail}</td>`;
+  tb.prepend(tr); while (tb.children.length > 40) tb.lastChild.remove();
+}
+function publish(){
+  const rk = KEYS[seq % KEYS.length]; const id = ++seq; inCount++; inWin++;
+  trace("publish", `order-service → orders  rk=${rk}  msg#${id}`);
+  capsule("e-px", 650, "cap", () => {
+    const targets = [];
+    if (match("order.*.created", rk)) targets.push(["e-xq1","q1"]);
+    if (match("order.#", rk)) targets.push(["e-xq2","q2"]);
+    targets.push(["e-xs1","s1"]);
+    trace("route", `orders → ${targets.map(x => ({q1:"orders.billing",q2:"orders.audit",s1:"orders.events"})[x[1]]).join(", ")}`);
+    targets.forEach(([p,q]) => capsule(p, 900, "cap", () => {
+      if (q === "s1") { offset++; } else Q[q].ready++;
+      if (q === "q1") trace("confirm", `ack seq=${id} (quorum: Mehrheit hat geschrieben)`, "ev-ack");
+    }));
+  });
+}
+function deliver(){
+  if (Q.q1.ready > 0 && Q.q1.unacked < 3){
+    Q.q1.ready--; Q.q1.unacked++; outCount++; outWin++;
+    const fail = Math.random() < 0.18;
+    capsule("e-q1c1", 600, "cap", () => {
+      Q.q1.unacked--;
+      if (fail){
+        dlCount++;
+        trace("dead-letter", `orders.billing → orders.dlx  reason=delivery_limit (20)`, "ev-dlx");
+        capsule("e-dl", 800, "cap-dl", () => { Q.dlq.ready++; });
+      } else trace("ack", `billing-worker-${1 + (outCount % 3)}  delivery-tag=${outCount}`, "ev-ack");
+    });
+  }
+  if (Q.q2.ready > 0){ Q.q2.ready--; capsule("e-q2c2", 500, "cap", () => {}); }
+  if (cursorA < offset){ cursorA++; capsule("e-s1c3", 550, "cap"); }
+  if (cursorB < offset && Math.random() < 0.5){ cursorB = offset; capsule("e-s1c4", 550, "cap"); trace("deliver", `orders.events → dashboard  offset=${offset} (filter eu)`); }
+}
+function drawFill(gid, n, x0, x1, y, cls){
+  const g = document.getElementById(gid); g.innerHTML = "";
+  const max = Math.floor((x1 - x0) / 17); const k = Math.min(n, max);
+  for (let i = 0; i < k; i++){
+    const r = document.createElementNS(SVGNS,"rect");
+    r.setAttribute("x", x1 - 16 - i*17); r.setAttribute("y", y); r.setAttribute("width",14); r.setAttribute("height",8); r.setAttribute("rx",4);
+    r.setAttribute("class", cls || "cap"); g.append(r);
+  }
+}
+function drawTicks(){
+  const g = $("#ticks-s1"); g.innerHTML = "";
+  const n = Math.min(offset, 22);
+  for (let i = 0; i < n; i++){
+    const l = document.createElementNS(SVGNS,"line"); const x = 480 + i*8.6;
+    l.setAttribute("x1",x); l.setAttribute("x2",x); l.setAttribute("y1",405); l.setAttribute("y2",439); l.setAttribute("class","tick"); g.append(l);
+  }
+}
+function spark(id, arr){ const m = Math.max(4, ...arr); $(id).setAttribute("points", arr.map((v,i) => `${i*(100/19)},${30 - v/m*26}`).join(" ")); }
+function render(){
+  drawFill("fill-q1", Q.q1.ready, 482, 662, 114); drawFill("fill-q2", Q.q2.ready, 482, 662, 266);
+  drawFill("fill-dlq", Q.dlq.ready, 722, 864, 34, "cap-dl"); drawTicks();
+  $("#lbl-q1").textContent = `${Q.q1.ready} ready, ${Q.q1.unacked} unacked`;
+  $("#lbl-q2").textContent = `${Q.q2.ready} ready, 0 unacked`;
+  $("#lbl-s1").textContent = `offset 0 … ${offset}`;
+  $("#mIn").textContent = inCount; $("#mOut").textContent = outCount; $("#mReady").textContent = Q.q1.ready; $("#mDl").textContent = dlCount;
+  const s = simT/1000; $("#clock").textContent = `${String(Math.floor(s/60)).padStart(2,"0")}:${(s%60).toFixed(3).padStart(6,"0")}`;
+}
+function step(dt){
+  simT += dt; spawnAcc += dt; deliverAcc += dt; rateAcc += dt;
+  if (spawnAcc > 700){ spawnAcc = 0; publish(); }
+  if (deliverAcc > 520){ deliverAcc = 0; deliver(); }
+  if (rateAcc > 1000){ rateAcc = 0; histIn.push(inWin); histOut.push(outWin); inWin = outWin = 0; if (histIn.length > 20){ histIn.shift(); histOut.shift(); } spark("#spIn", histIn); spark("#spOut", histOut); }
+  for (let i = caps.length - 1; i >= 0; i--){
+    const c = caps[i]; c.t += dt; const p = Math.min(1, c.t / c.dur);
+    const pt = paths[c.path].getPointAtLength(p * lens[c.path]);
+    c.el.setAttribute("x", pt.x - 7); c.el.setAttribute("y", pt.y - 3.5);
+    if (p >= 1){ c.el.remove(); caps.splice(i,1); c.onDone && c.onDone(); }
+  }
+  render();
+}
+function loop(now){
+  const dt = Math.min(64, now - last) * speed; last = now;
+  if (playing) step(dt);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+$("#speed").addEventListener("change", e => speed = parseFloat(e.target.value));
+$("#btnPlay").addEventListener("click", () => {
+  playing = !playing; const b = $("#btnPlay");
+  b.setAttribute("aria-pressed", playing); b.setAttribute("aria-label", playing ? t("pause") : t("play"));
+  $("#icoPlay").innerHTML = playing ? '<path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor"/>' : '<path d="M7 5l12 7-12 7z" fill="currentColor"/>';
+});
+$("#btnStep").addEventListener("click", () => { for (let i = 0; i < 12; i++) step(60); });
+if (!playing){ $("#icoPlay").innerHTML = '<path d="M7 5l12 7-12 7z" fill="currentColor"/>'; $("#btnPlay").setAttribute("aria-pressed","false"); }
+
+/* ================= Init ================= */
+function renderAll(){ renderArgs(); renderFilters(); renderCluster(); renderVersions(); }
+applyLang();
+routeFromHash();
+</script>
+</body>
+</html>

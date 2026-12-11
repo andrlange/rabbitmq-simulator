@@ -1,0 +1,81 @@
+import { type Version, versionNumber } from "./version";
+
+/**
+ * Single source of truth for version gating. Every version-dependent rule in the
+ * engine and every gated control in the UI refers to one of these ids.
+ * Keep in sync with docs/rabbitmq-versions.md.
+ */
+export interface FeatureInfo {
+  /** First minor version where the feature exists. */
+  since: string;
+  /** First minor version where it is deprecated (still works). */
+  deprecated?: string;
+  /** First minor version where it no longer exists / has no effect. */
+  removed?: string;
+}
+
+export const FEATURES = {
+  // classic queues
+  "queue.classic.priority": { since: "3.5" },
+  "queue.classic.lazyMode": { since: "3.6", removed: "3.12" },
+  "queue.classic.v2": { since: "3.10" },
+  "queue.classic.v1": { since: "3.5", removed: "4.3" },
+  "queue.classic.mirroring": { since: "3.5", deprecated: "3.13", removed: "4.0" },
+  "queue.overflow.rejectPublish": { since: "3.7" },
+  "queue.overflow.rejectPublishDlx": { since: "3.8" },
+  "deadLetter.firstDeathHeaders": { since: "3.7" },
+  // exchanges
+  "exchange.headers.withX": { since: "3.10" },
+  "exchange.localRandom": { since: "4.0" },
+  // consumers
+  "consumer.globalQos": { since: "3.5", deprecated: "3.13" },
+  "consumer.singleActive": { since: "3.8" },
+  // quorum queues
+  "queue.quorum": { since: "3.8" },
+  "qq.messageTtl": { since: "3.10" },
+  "qq.atLeastOnceDeadLetter": { since: "3.10" },
+  "qq.requeueToBack": { since: "3.10" },
+  "qq.deliveryLimitDefault20": { since: "4.0" },
+  "qq.priorities2": { since: "4.0", removed: "4.3" },
+  "qq.priorities32": { since: "4.3" },
+  "qq.delayedRetry": { since: "4.3" },
+  "qq.consumerTimeoutArg": { since: "4.3" },
+  "qq.delayedMessages": { since: "4.4" },
+  "qq.memberPlacementTag": { since: "4.4" },
+  // streams
+  "queue.stream": { since: "3.9" },
+  "stream.superStream": { since: "3.11" },
+  "stream.singleActiveConsumer": { since: "3.11" },
+  "stream.filter.bloom": { since: "3.13" },
+  "stream.filter.amqp": { since: "4.1" },
+  "stream.filter.sql": { since: "4.2" },
+  "stream.initialOffset": { since: "4.4" },
+  // protocols
+  "protocol.mqtt5": { since: "3.13" },
+  "protocol.amqp10.core": { since: "4.0" },
+  // cluster
+  "metadata.khepri": { since: "3.13" },
+  "metadata.khepriDefault": { since: "4.2" },
+  "metadata.mnesia": { since: "3.5", removed: "4.3" },
+  "partition.pauseMinority": { since: "3.5", removed: "4.3" },
+  "partition.autoheal": { since: "3.5", removed: "4.3" },
+} as const satisfies Record<string, FeatureInfo>;
+
+export type FeatureId = keyof typeof FEATURES;
+
+export type FeatureStatus = "unavailable" | "available" | "deprecated" | "removed";
+
+export function featureStatus(id: FeatureId, version: Version): FeatureStatus {
+  const f: FeatureInfo = FEATURES[id];
+  const v = versionNumber(version);
+  if (v < versionNumber(f.since)) return "unavailable";
+  if (f.removed !== undefined && v >= versionNumber(f.removed)) return "removed";
+  if (f.deprecated !== undefined && v >= versionNumber(f.deprecated)) return "deprecated";
+  return "available";
+}
+
+/** True if the feature works in this version (deprecated features still work). */
+export function isAvailable(id: FeatureId, version: Version): boolean {
+  const s = featureStatus(id, version);
+  return s === "available" || s === "deprecated";
+}

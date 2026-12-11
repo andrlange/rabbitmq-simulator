@@ -1,0 +1,142 @@
+# RabbitMQ Simulator
+
+A visual simulator for RabbitMQ message flows that runs entirely in the browser.
+Use it to plan topologies, test routing and failure handling, and train teams.
+It covers queues and streams for every RabbitMQ minor version from 3.5 to 4.4.
+There is no backend. You can open it as a single HTML file or run it as a container.
+
+> **Not affiliated with Broadcom.** RabbitMQ is a trademark of Broadcom Inc. and/or
+> its subsidiaries. This is an independent project that simulates RabbitMQ behaviour.
+> It contains no RabbitMQ source code and is not endorsed or sponsored by Broadcom Inc.
+> See [Trademarks](#trademarks).
+
+## Status
+
+Early development. What works today:
+
+- **Simulation engine** (deterministic, fully tested): AMQP 0-9-1 routing with the
+  direct, fanout, topic and headers exchanges, exchange-to-exchange bindings,
+  alternate exchanges, CC/BCC, `mandatory` returns and publisher confirms.
+  Classic queues support length limits with all overflow modes, message TTL and
+  per-queue TTL, priorities, dead lettering with `x-death`, prefetch, ack/nack/reject
+  and requeue. All of these are gated by the selected RabbitMQ version.
+- **App shell**: light, dark and system themes, six languages (EN, DE, ES, IT, FR, NL),
+  version selector, responsive layout down to phones.
+- **Version guide**: what is new in each version from 3.5 to 4.4.
+
+Next up: the topology editor, then quorum queues, streams, protocols and cluster
+simulation. See [CLAUDE.md](CLAUDE.md) for the full scope and milestones.
+
+The [design mock](mocks/index.html) shows where the UI is heading.
+
+## Run it
+
+Requirements: Node.js 24.14 or newer (26 LTS recommended).
+
+```sh
+npm ci
+npm run dev            # development server
+```
+
+### Offline, without any server
+
+```sh
+npm run build:single
+open dist-single/index.html   # or double-click the file
+```
+
+`dist-single/index.html` is self-contained: scripts, styles, fonts and the
+third-party license texts are all embedded. Settings are stored in the browser.
+
+### Container
+
+```sh
+npm run container:build        # builds rabbitmq-simulator:<version>, then scans it with Trivy
+docker run --rm -p 8080:8080 --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges rabbitmq-simulator:0.1.0
+```
+
+Then open <http://localhost:8080>. `/healthz` answers `ok` for probes.
+
+The image is OCI-compliant. Build attaches an SBOM and SLSA provenance, and
+`OCI_TAR=1 npm run container:build` also writes an OCI image layout tarball. The
+runtime is a distroless Chainguard nginx image pinned by digest. It runs as a non-root
+user (65532) on port 8080, works with a read-only root filesystem and sends strict
+security headers (CSP with `connect-src 'none'`: the app makes no network requests).
+Docker Hardened Images (`dhi.io/node`, `dhi.io/nginx`) work as drop-in alternatives
+through `--build-arg NODE_IMAGE=…` and `--build-arg RUNTIME_IMAGE=…`.
+
+## Development
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Vite development server |
+| `npm run check` | Type check (TypeScript 7), lint (oxlint, type-aware, no warnings allowed), tests (Vitest) |
+| `npm run build` | Multi-file build in `dist/` (for the container) |
+| `npm run build:single` | Single-file build in `dist-single/` |
+| `npm run security` | `npm audit` and a Trivy filesystem scan |
+| `npm run deps:update` | Update all dependencies to the newest release (3-day cooldown) |
+| `npm run container:build` | Build and scan the container image |
+
+```
+src/engine/   simulation engine: pure TypeScript, no UI imports, deterministic
+src/data/     release information for the version guide
+src/i18n/     translations (all six locales must have the same keys; a test checks it)
+src/ui/       React app shell and views
+build/        build plugins (third-party license collection)
+deploy/       nginx configuration for the container
+docs/         research notes, e.g. RabbitMQ features per version
+mocks/        clickable design mock (static HTML)
+```
+
+## Security
+
+Dependencies always track the newest stable releases, pinned exactly, with a
+three-day cooldown against compromised releases (security fixes skip the cooldown).
+Install scripts are disabled. `npm audit` and Trivy run on every push and every night.
+See [SECURITY.md](SECURITY.md) for the full policy and how to report a vulnerability.
+
+## Licensing
+
+The simulator is licensed under the [Apache License 2.0](LICENSE). See also [NOTICE](NOTICE).
+
+### Third-party components shipped in builds
+
+These are bundled into every build. Their full license texts ship with each build
+(`THIRD_PARTY_NOTICES.txt`, or embedded in the single-file build), collected
+automatically from the bundle by `build/licenses.ts`.
+
+| Component | License |
+|---|---|
+| [React](https://react.dev), react-dom, scheduler | MIT |
+| [i18next](https://www.i18next.com), react-i18next, html-parse-stringify | MIT |
+| [Zustand](https://github.com/pmndrs/zustand) | MIT |
+| [Atkinson Hyperlegible Next and Mono](https://www.brailleinstitute.org/freefont/) fonts, via [Fontsource](https://fontsource.org) | SIL Open Font License 1.1 |
+
+### Container base image
+
+The container image is built on [Chainguard](https://www.chainguard.dev) images
+(`cgr.dev/chainguard/nginx`, build stage `cgr.dev/chainguard/node`). The runtime image
+contains nginx (BSD-2-Clause) and Wolfi OS packages under their respective licenses.
+The SBOM attached to every image lists each package and its license.
+
+### Development tooling
+
+Build and test tools (Vite, TypeScript, Vitest, oxlint and their dependencies) are
+not distributed with the simulator. Their licenses are MIT, ISC, BSD-3-Clause,
+Apache-2.0 and MPL-2.0.
+
+## Trademarks
+
+RabbitMQ is a trademark of Broadcom Inc. and/or its subsidiaries. The name is used
+only to describe what this software simulates. This project is not affiliated with,
+endorsed by or sponsored by Broadcom Inc. It uses no RabbitMQ logos and contains no
+RabbitMQ source code. Version information in `docs/` summarises public release notes
+and links to the sources.
+
+Chainguard, Docker, GitHub and other names are trademarks of their respective owners.
+
+## Acknowledgements
+
+Inspired by the original RabbitMQ Simulator (maintained until 2015) and by
+[rmq.racoelho.com.br](https://rmq.racoelho.com.br/). No code was taken from either.

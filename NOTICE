@@ -1,0 +1,15 @@
+RabbitMQ Simulator
+Copyright 2026 The RabbitMQ Simulator Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Every build of this product bundles third-party software and fonts. Their
+copyright notices and license texts are shipped with each build:
+  - multi-file build and container image: THIRD_PARTY_NOTICES.txt
+  - single-file build: embedded in index.html (element #third-party-notices)
+
+Trademarks
+RabbitMQ is a trademark of Broadcom Inc. and/or its subsidiaries. This product
+is an independent simulator. It is not affiliated with, endorsed by or
+sponsored by Broadcom Inc. and contains no RabbitMQ source code. Other names
+may be trademarks of their respective owners.
