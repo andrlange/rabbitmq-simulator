@@ -14,9 +14,9 @@ There is no backend. You can open it as a single HTML file or run it as a contai
 > It contains no RabbitMQ source code and is not endorsed or sponsored by Broadcom Inc.
 > See [Trademarks](#trademarks).
 
-## Status
+## Features
 
-Early development. What works today:
+Version 1.0 covers the whole planned scope (see [CHANGELOG.md](CHANGELOG.md)):
 
 - **Topology editor**: build producer → exchange → queue → consumer chains on a canvas
   (drag and drop, or keyboard) or in an equivalent list view, where bindings and every
@@ -93,9 +93,9 @@ Early development. What works today:
 Throughput, latency and memory figures are model values, not measurements of a real
 broker.
 
-See [CLAUDE.md](CLAUDE.md) for the full scope and the remaining items.
+See [CLAUDE.md](CLAUDE.md) for the full scope and the design rules.
 
-The [design mock](mocks/index.html) shows where the UI is heading.
+The [design mock](mocks/index.html) shows the original design study.
 
 ## Run it
 
@@ -121,7 +121,7 @@ and the third-party license texts are all embedded. Settings are stored in the b
 ```sh
 npm run container:build        # builds rabbitmq-simulator:<version>, then scans it with Trivy
 docker run --rm -p 8080:8080 --read-only --tmpfs /tmp \
-  --cap-drop ALL --security-opt no-new-privileges rabbitmq-simulator:0.1.0
+  --cap-drop ALL --security-opt no-new-privileges rabbitmq-simulator:1.0.0
 ```
 
 Then open <http://localhost:8080>. `/healthz` answers `ok` for probes.

@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to this project are documented here. Versions follow
+[Semantic Versioning](https://semver.org/).
+
+## 1.0.0 (2026-12-11)
+
+First release. The simulator covers the full planned scope:
+
+- **AMQP 0-9-1 core**: default, direct, fanout, topic and headers exchanges, alternate
+  exchanges, exchange-to-exchange bindings, CC/BCC, `mandatory`, publisher confirms,
+  transactions, direct reply-to; classic queues with length limits, all overflow modes,
+  TTL, priorities, dead lettering with `x-death`, exclusive and auto-delete queues,
+  `x-expires`; prefetch, ack/nack/reject, consumer priority, exclusive consumers, global QoS,
+  consumer timeout; policies and operator policies.
+- **Quorum queues**: delivery limits and poison messages, at-least-once dead lettering, TTL,
+  single active consumer, 2 and 32 priority levels, delayed retry, delayed and deferred messages.
+- **Streams**: chunks, segments, retention by size and age, all offset specifications, server-side
+  offset tracking, sub-entry batching, super streams, Bloom filters, AMQP 1.0 filter expressions
+  and SQL filters, `x-stream-initial-offset`.
+- **Protocols and plugins**: AMQP 1.0, MQTT 3.1.1/5, STOMP, the stream protocol, Web-MQTT and
+  Web-STOMP; consistent-hash, local-random, delayed-message, event and recent-history exchanges;
+  shovel and federation, also between clusters; memory and disk alarms, message size and vhost
+  limits, credit flow; message interceptors.
+- **Cluster simulation**: nodes with availability zones, failures and partitions, Mnesia partition
+  strategies and Khepri, quorum queue and stream elections, classic mirrored queues (3.x), node-bound
+  classic queues, reconnecting clients, several clusters side by side.
+- **Version gating** for every minor version from 3.5 to 4.4, with a "what changes" dialog and a
+  version guide.
+- **Tools**: canvas and equivalent list view, inspector with info buttons, demo catalog (46 scenarios),
+  throughput mode, streams view, time travel, undo/redo, multi-select, command palette, shortcut overview,
+  lint hints, scenario and `definitions.json` import/export, `rabbitmqadmin`/`rabbitmqctl` export,
+  share links, autosave.
+- **Learning**: a learning path with ten chapters, diagrams, quizzes and a presentation mode, and
+  eight exercises with automatically checked goals.
+- **Delivery**: a single offline HTML file (also under `CSP: sandbox allow-scripts`), a distroless
+  OCI image for amd64 and arm64, and an air-gapped bundle. Six languages, light and dark themes,
+  WCAG 2.2 AA as the target.
