@@ -1150,5 +1150,9 @@
   "shortcuts.firstLast": "First or last slide",
   "shortcuts.notes": "Show or hide speaker notes",
   "shortcuts.fullscreen": "Full screen",
-  "shortcuts.exitSlides": "Leave presentation mode"
+  "shortcuts.exitSlides": "Leave presentation mode",
+  "trace.jumpTo": "Jump back to {{time}}",
+  "sim.jumped": "Jumped to {{time}}.",
+  "sim.timeTravel": "Simulated time",
+  "sim.timeTravelHint": "Move to go back or forward in time. The run is replayed with the same seed, including your own actions."
 }

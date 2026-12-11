@@ -2,7 +2,8 @@
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePrefs } from "../prefs";
-import { useSim } from "../simStore";
+import { announce } from "../announce";
+import { simSend, useSim } from "../simStore";
 import { select, useEditor } from "./editor";
 import { traceText, useFormat } from "./format";
 import { useProblems } from "./problems";
@@ -44,7 +45,12 @@ function Trace() {
             <tbody>
               {rows.map((e) => (
                 <tr key={e.seq} className={`t-${e.type}`}>
-                  <td>{f.time(e.time)}</td>
+                  <td>
+                    <button type="button" className="t-jump" title={t("trace.jumpTo", { time: f.time(e.time) })} aria-label={t("trace.jumpTo", { time: f.time(e.time) })}
+                      onClick={() => { simSend({ type: "seek", time: e.time }); announce(t("sim.jumped", { time: f.time(e.time) })); }}>
+                      {f.time(e.time)}
+                    </button>
+                  </td>
                   <td>{e.messageId === null ? "" : `#${e.messageId}`}</td>
                   <td>{sites.length > 0 && <span className="trace-site">{where(e)}</span>}{traceText(t, e)}</td>
                 </tr>

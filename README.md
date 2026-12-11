@@ -77,6 +77,8 @@ Early development. What works today:
   Stream producers can use sub-entry batching and compression here.
 - **Streams view**: every stream and super stream partition as a log with offsets, segments,
   retention, consumer cursors, lag and offsets stored on the broker.
+- **Time travel**: a time slider and "jump to this event" in the trace; the run is replayed with the
+  same seed, including your own clicks, so every moment can be revisited.
 - **Several clusters side by side**: further clusters with their own nodes, connected only by shovels
   and federation over a WAN you can cut; `definitions.json` per cluster.
 - **App shell**: light, dark and system themes, six languages (EN, DE, ES, IT, FR, NL),

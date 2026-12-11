@@ -145,7 +145,7 @@ mocks/               # static design mock (not part of the build)
 
 ### Simulation model
 - **Discrete-event simulation** with a virtual clock; play, pause, single step (next event),
-  speed 0.25×–50×, reset, seek (via snapshots).
+  speed 0.25×–50×, reset, seek (deterministic replay from the start).
 - **Two levels of detail**
   - *Message mode*: every message is an object with properties/headers/history, animated.
     For learning and debugging (up to a few hundred msg/s).
@@ -259,7 +259,8 @@ Milestones are the order of implementation. Every item is version-gated where ap
   New chapters: write EN first, then translate; technical terms stay English.
 - [ ] Training mode: tasks with goal conditions, checked automatically.
 - [x] Undo/redo, multi-select, auto layout, command palette (Ctrl/⌘+K), shortcut overview (`?`).
-- [ ] Time travel: snapshots, jump to an event, replay with the same seed.
+- [x] Time travel: jump to an event or a time, replay with the same seed (the host journals user actions
+  and replays them; a new action after jumping back drops the recorded future).
 
 ---
 

@@ -362,3 +362,8 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
 .trace-site { display: inline-block; min-width: 6rem; margin-right: 0.5rem; color: var(--ink-2); font-weight: 600; }
 .insp-multi { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 0.75rem; margin-bottom: 0.75rem; border: 1px solid var(--line); border-radius: var(--r-ctl); }
 .insp-multi p { margin: 0; }
+.time-slider { width: 7rem; accent-color: var(--primary); }
+.t-jump { all: unset; cursor: pointer; font-variant-numeric: tabular-nums; border-radius: 3px; }
+.t-jump:hover { text-decoration: underline; }
+.t-jump:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (max-width: 719px) { .time-slider { width: 5rem; } }

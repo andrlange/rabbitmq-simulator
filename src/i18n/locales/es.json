@@ -1150,5 +1150,9 @@
   "shortcuts.firstLast": "Primera o última diapositiva",
   "shortcuts.notes": "Mostrar u ocultar las notas del orador",
   "shortcuts.fullscreen": "Pantalla completa",
-  "shortcuts.exitSlides": "Salir del modo presentación"
+  "shortcuts.exitSlides": "Salir del modo presentación",
+  "trace.jumpTo": "Volver a {{time}}",
+  "sim.jumped": "Saltado a {{time}}.",
+  "sim.timeTravel": "Tiempo simulado",
+  "sim.timeTravelHint": "Muévelo para ir hacia atrás o hacia delante en el tiempo. La ejecución se repite con la misma semilla, incluidas tus propias acciones."
 }

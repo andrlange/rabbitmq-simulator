@@ -1150,5 +1150,9 @@
   "shortcuts.firstLast": "Erste oder letzte Folie",
   "shortcuts.notes": "Sprechernotizen ein- oder ausblenden",
   "shortcuts.fullscreen": "Vollbild",
-  "shortcuts.exitSlides": "Präsentationsmodus verlassen"
+  "shortcuts.exitSlides": "Präsentationsmodus verlassen",
+  "trace.jumpTo": "Zurück zu {{time}} springen",
+  "sim.jumped": "Zu {{time}} gesprungen.",
+  "sim.timeTravel": "Simulierte Zeit",
+  "sim.timeTravelHint": "Verschieben, um in der Zeit zurück- oder vorzuspringen. Der Lauf wird mit demselben Seed wiederholt, deine eigenen Aktionen eingeschlossen."
 }

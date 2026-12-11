@@ -1150,5 +1150,9 @@
   "shortcuts.firstLast": "Eerste of laatste dia",
   "shortcuts.notes": "Sprekersnotities tonen of verbergen",
   "shortcuts.fullscreen": "Volledig scherm",
-  "shortcuts.exitSlides": "Presentatiemodus verlaten"
+  "shortcuts.exitSlides": "Presentatiemodus verlaten",
+  "trace.jumpTo": "Terugspringen naar {{time}}",
+  "sim.jumped": "Gesprongen naar {{time}}.",
+  "sim.timeTravel": "Gesimuleerde tijd",
+  "sim.timeTravelHint": "Verschuif om terug of vooruit te gaan in de tijd. De run wordt opnieuw afgespeeld met dezelfde seed, inclusief je eigen acties."
 }
