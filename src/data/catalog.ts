@@ -537,6 +537,28 @@ export const CATALOG: CatalogEntry[] = [
       return b.done();
     },
   },
+  {
+    id: "stream-sql-filter", area: "streams", requires: ["stream.filter.sql"],
+    title: { en: "SQL filter on a stream", de: "SQL-Filter auf einem Stream" },
+    summary: {
+      en: "Two shops append orders with region and amount; AMQP 1.0 consumers filter on the broker with an SQL and a property filter expression.",
+      de: "Zwei Shops hängen Bestellungen mit Region und Betrag an; AMQP-1.0-Consumer filtern auf dem Broker mit einem SQL- und einem Property-Filterausdruck.",
+    },
+    watch: {
+      en: "Unlike the Bloom filter, the broker sends only matching messages: compare delivered and filtered on the broker in each consumer's inspector.",
+      de: "Anders als beim Bloom-Filter schickt der Broker nur passende Nachrichten: Vergleiche zugestellt und auf dem Broker gefiltert im Inspector jedes Consumers.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "SQL filter on a stream");
+      const st = b.queue("orders", { type: "stream", maxAge: "1D" });
+      b.producerTo("emea-shop", st, { rate: 4, headers: { region: "emea", amount: 80 }, protocol: "amqp10" });
+      b.producerTo("amer-shop", st, { rate: 2, headers: { region: "amer", amount: 400 }, protocol: "amqp10" });
+      const common = { protocol: "amqp10" as const, prefetch: 20, processingMs: 20, offset: "first" as const };
+      b.consumer("big-orders", st, { ...common, amqpFilter: "sql", sqlFilter: "amount >= 100 AND region IN ('amer', 'apac')" });
+      b.consumer("emea-only", st, { ...common, amqpFilter: "property", propertyFilter: { region: "emea" } });
+      return b.done();
+    },
+  },
 
   // ------------------------------------------------------- protocols and plugins
   {

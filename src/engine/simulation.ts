@@ -7,7 +7,8 @@ import {
   type AlarmResource, type BrokerEvent, Broker, type DeclareWarning, type Delivery, DIRECT_REPLY_TO, EVENT_EXCHANGE, type QueueDeleteReason, type StreamConsumeOptions,
 } from "./broker";
 import { featureStatus, isAvailable } from "./features";
-import { AmqpError, type Arguments, type BindingDef, type HeaderValue, type MessageProperties } from "./model";
+import { AmqpError, type Arguments, type BindingDef, type HeaderValue, type Message, type MessageProperties } from "./model";
+import { compileSql, propertyFilterMatches } from "./filters";
 import type { OffsetSpec, StreamQueue } from "./queues/stream";
 import type { QueuedMessage } from "./queues/queue";
 import { Rng } from "./rng";
@@ -186,6 +187,8 @@ export interface ConsumerView {
   waiting: boolean;
   /** Stream deliveries the client dropped because they did not match its filter. */
   filteredOut: number;
+  /** Stream messages the broker did not send because of an AMQP filter expression. */
+  brokerFiltered: number;
   delivered: number;
   acked: number;
   requeued: number;
@@ -743,7 +746,7 @@ export class Simulation {
       if (!linked) this.issue(spec.id, "warning", mqtt ? "consumer.notSubscribed" : "consumer.notConnected");
       const rt: ConsumerRt = {
         spec, queueName, tags: [], buffer: [], current: null, timer: null,
-        view: { delivered: 0, acked: 0, requeued: 0, rejected: 0, filteredOut: 0 },
+        view: { delivered: 0, acked: 0, requeued: 0, rejected: 0, filteredOut: 0, brokerFiltered: 0 },
         stream: !mqtt && spec.queue !== null && (this.superPartitions.has(spec.queue) || this.broker.stream(queueName ?? "") !== undefined),
         subscription: null, wanted: spec.active, waiting: false,
       };
@@ -1317,7 +1320,35 @@ export class Simulation {
       ...(offset ? { offset } : {}), filters: spec.filters, matchUnfiltered: spec.matchUnfiltered, singleActive: spec.singleActive, trackOffsets: spec.trackOffsets,
     };
     if (spec.group !== null && spec.group !== "") opts.name = spec.group;
+    const match = this.amqpFilterOf(spec);
+    if (match !== null) opts.match = match;
     return opts;
+  }
+
+  /**
+   * AMQP 1.0 filter expressions on streams: property filters from 4.1, SQL from 4.2, one or the
+   * other. A filter the broker cannot apply is left out of the attach, so the consumer gets
+   * every message. https://www.rabbitmq.com/docs/stream-filtering
+   */
+  private amqpFilterOf(spec: ConsumerSpec): ((m: Message, now: number) => boolean) | null {
+    if (spec.protocol !== "amqp10" || spec.amqpFilter === "none") return null;
+    const v = this.scenario.rabbitmqVersion;
+    const feature = spec.amqpFilter === "sql" ? "stream.filter.sql" : "stream.filter.amqp";
+    if (!isAvailable(feature, v)) {
+      this.issue(spec.id, "warning", "stream.filterNotApplied", { feature });
+      return null;
+    }
+    if (spec.amqpFilter === "property") {
+      const filter = spec.propertyFilter;
+      return Object.keys(filter).length === 0 ? null : (m) => propertyFilterMatches(filter, m);
+    }
+    if (spec.sqlFilter.trim() === "") return null;
+    try {
+      return compileSql(spec.sqlFilter).matches;
+    } catch (e) {
+      this.issue(spec.id, "warning", "stream.sqlInvalid", { error: e instanceof Error ? e.message : String(e) });
+      return null;
+    }
   }
 
   private startConsumer(c: ConsumerRt): void {
@@ -1644,6 +1675,11 @@ export class Simulation {
         break;
       case "reply-delivered":
         break;
+      case "broker-filtered": {
+        const c = this.consumerByTag.get(e.consumerTag);
+        if (c) c.view.brokerFiltered += e.count;
+        break;
+      }
       case "history-replayed":
         this.record("history-replayed", null, { exchange: e.exchange, queue: e.queue, count: e.count });
         break;

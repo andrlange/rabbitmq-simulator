@@ -32,7 +32,7 @@ Early development. What works today:
   TTL, prefetch, auto-ack, exchange-to-exchange, mandatory, consumer priority, single
   active consumer, poison messages, classic vs. quorum, quorum priorities, delayed retry,
   deferred messages, RPC with direct reply-to, temporary queues, transactions),
-  4 streaming scenarios (replay, retention, super stream, filtering), 9 protocol and plugin
+  5 streaming scenarios (replay, retention, super stream, Bloom filtering, SQL filtering), 9 protocol and plugin
   scenarios (consistent hash, delayed exchange, MQTT sensors, AMQP 1.0 outcomes, memory alarm,
   recent history, event exchange, shovel, federation) and 5 cluster scenarios (quorum failover, network
   partition, classic queue on a failed node, classic mirrored queue, stream replicas).

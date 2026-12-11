@@ -217,6 +217,12 @@ export interface ConsumerSpec {
   webSocket: boolean;
   /** MQTT 5 session expiry interval in seconds (subscription queue x-expires), or null for none. */
   sessionExpirySec: number | null;
+  /** AMQP 1.0 stream consumers: broker-side filter expression (4.1 property, 4.2 SQL). */
+  amqpFilter: "none" | "property" | "sql";
+  /** Property filter: key=value entries (properties and application properties). */
+  propertyFilter: Headers;
+  /** SQL filter expression. */
+  sqlFilter: string;
   node: string | null;
   reconnect: boolean;
   /** RPC server: answers every processed message that carries reply_to. */
@@ -429,7 +435,7 @@ export function defaultConsumer(id: string, name: string): ConsumerSpec {
     id, name, queue: null, prefetch: 10, autoAck: false, processingMs: 500, processing: "fixed",
     failureRate: 0, onFailure: "requeue", priority: 0, active: true,
     offset: "default", offsetValue: 0, filters: [], matchUnfiltered: false, group: null, singleActive: false, trackOffsets: false,
-    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, webSocket: false, sessionExpirySec: null, node: null, reconnect: true, reply: false, exclusive: false, globalQos: false, deferMs: 10000, claimAfterMs: 3000,
+    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, webSocket: false, sessionExpirySec: null, amqpFilter: "none", propertyFilter: {}, sqlFilter: "", node: null, reconnect: true, reply: false, exclusive: false, globalQos: false, deferMs: 10000, claimAfterMs: 3000,
   };
 }
 
@@ -669,6 +675,8 @@ export function parseScenario(input: unknown): ParseResult {
       protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), subscribeTo: strOrNull(o, "subscribeTo"),
       topicFilters: stringsOf(o["topicFilters"], ["#"]), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
       webSocket: bool(o, "webSocket", false), sessionExpirySec: intOrNull(o, "sessionExpirySec", 1),
+      amqpFilter: o["amqpFilter"] === "property" || o["amqpFilter"] === "sql" ? o["amqpFilter"] : "none",
+      propertyFilter: headersOf(o["propertyFilter"]), sqlFilter: str(o, "sqlFilter", ""),
       node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true), reply: bool(o, "reply", false),
       exclusive: bool(o, "exclusive", false), globalQos: bool(o, "globalQos", false),
       deferMs: Math.trunc(num(o, "deferMs", 10000, 1, 86400000)), claimAfterMs: o["claimAfterMs"] === null ? null : intOrNull(o, "claimAfterMs") ?? 3000,

@@ -201,7 +201,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [ ] Sub-entry batching/compression (throughput only; not simulated)
 - [x] **Super streams** (≥3.11): partitions, routing (hash via murmur3 / key), single active consumer per partition
 - [x] **Filters**: Bloom filter `x-stream-filter-value` (≥3.13), chunk skipping + client-side filtering
-- [ ] AMQP 1.0 filter expressions (≥4.1), SQL filters (≥4.2): need AMQP 1.0 client profiles (M4)
+- [x] AMQP 1.0 filter expressions (≥4.1), SQL filters (≥4.2): broker-side, AMQP 1.0 stream consumers
 - [x] `x-stream-initial-offset` (≥4.4)
 - [x] Visualisation: log band with offsets, segment dividers, consumer cursors, retention boundary
 - [x] Stream demos (replay, retention, super stream, filtering); definitions.json import/export of streams and super streams

@@ -54,6 +54,7 @@ export type BrokerEvent =
   | { type: "queue-unavailable"; time: number; messageId: number; queue: string }
   | { type: "queue-deleted"; time: number; queue: string; reason: QueueDeleteReason; messages: number }
   | { type: "history-replayed"; time: number; exchange: string; queue: string; count: number }
+  | { type: "broker-filtered"; time: number; queue: string; consumerTag: string; count: number }
   | { type: "deferred"; time: number; messageId: number; queue: string; token: string; until: number }
   | { type: "deferral-claimed"; time: number; messageId: number; queue: string; token: string }
   | { type: "deferral-expired"; time: number; messageId: number; queue: string; token: string }
@@ -162,6 +163,8 @@ export interface StreamConsumeOptions {
   singleActive?: boolean;
   /** Store the offset of every acknowledged message on the broker (server-side offset tracking). */
   trackOffsets?: boolean;
+  /** AMQP 1.0 filter expression (property or SQL), applied by the broker per message. */
+  match?: (m: Message, now: number) => boolean;
 }
 
 interface StreamCursor {
@@ -176,6 +179,7 @@ interface StreamCursor {
   order: number;
   /** Offset per delivery tag. */
   offsets: Map<number, number>;
+  match: ((m: Message, now: number) => boolean) | null;
 }
 
 interface Consumer {
@@ -1279,7 +1283,7 @@ export class Broker {
         next: stored !== undefined ? stored + 1 : stream.resolveOffset(so.offset ?? { kind: stream.settings.initialOffset ?? "next" }),
         filters, matchUnfiltered: so.matchUnfiltered ?? false, name,
         singleActive: so.singleActive === true && name !== null && isAvailable("stream.singleActiveConsumer", this.version),
-        trackOffsets: so.trackOffsets === true && name !== null, order: this.streamConsumerOrder++, offsets: new Map(),
+        trackOffsets: so.trackOffsets === true && name !== null, order: this.streamConsumerOrder++, offsets: new Map(), match: so.match ?? null,
       };
     }
     this.consumers.set(tag, {
@@ -1650,9 +1654,16 @@ export class Broker {
       const cur = c.stream!;
       let skipped = 0;
       let skippedFrom = -1;
+      let filtered = 0;
       while (this.hasCapacity(c)) {
         const entry = stream.entryFrom(cur.next);
         if (!entry) break;
+        // AMQP filter expressions run on the broker: a non-matching message is never sent.
+        if (cur.match !== null && !(cur.filters.length > 0 && !stream.chunkMatches(entry.chunk, cur.filters, cur.matchUnfiltered)) && !cur.match(entry.message, this.now)) {
+          cur.next = entry.offset + 1;
+          filtered++;
+          continue;
+        }
         if (cur.filters.length > 0 && !stream.chunkMatches(entry.chunk, cur.filters, cur.matchUnfiltered)) {
           if (skippedFrom < 0) skippedFrom = entry.offset;
           const end = stream.chunkEnd(entry.chunk);
@@ -1683,6 +1694,7 @@ export class Broker {
         c.onDelivery?.(d);
       }
       if (skipped > 0) this.emit({ type: "chunk-skipped", time: this.now, queue: stream.name, consumerTag: c.tag, firstOffset: skippedFrom, count: skipped });
+      if (filtered > 0) this.emit({ type: "broker-filtered", time: this.now, queue: stream.name, consumerTag: c.tag, count: filtered });
     }
   }
 

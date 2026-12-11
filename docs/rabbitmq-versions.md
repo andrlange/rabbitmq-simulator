@@ -238,6 +238,15 @@ hints next to the options.
   partition. Hash routing uses murmur3 (seed 104729) of the routing key modulo the partition
   count, like the stream clients; key routing uses the routing key as the binding key.
 - Sub-entry batching and compression are not simulated (they change throughput only).
+- AMQP 1.0 filter expressions (4.1: property filters; 4.2: SQL filters) run on the broker for AMQP
+  1.0 stream consumers, one kind per consumer; only matching messages are sent (no client-side
+  filtering). Property filters: all entries match, `&p:` prefix and `&s:` suffix on strings. SQL
+  subset: comparisons, arithmetic, AND/OR/NOT, LIKE, IN, IS NULL, UTC(), three-valued logic;
+  longer than 4096 characters or more than 200 tokens: not applied. A filter the version or the
+  parser cannot apply is left out and the consumer gets everything (the attach does not echo it).
+  The routing key stands in for the AMQP 1.0 subject. Sources:
+  https://www.rabbitmq.com/blog/2024/12/13/amqp-filter-expressions,
+  https://www.rabbitmq.com/blog/2025/09/23/sql-filter-expressions
 
 ### Protocols and plugins (M4)
 - Protocols are client profiles on producers and consumers, not real wire protocols. MQTT topics

@@ -981,5 +981,18 @@
   "insp.mqtt311NoExpiry": "MQTT 3.1.1 n'a pas d'expiration des messages.",
   "issue.protocol.mqttSharedUnsupported": "RabbitMQ ne prend pas en charge les abonnements partagés ({{filter}})",
   "info.webSocket": "Les plugins Web-MQTT et Web-STOMP transportent MQTT et STOMP via WebSocket, ce qui permet aux navigateurs de se connecter. Le routage, les queues et les acquittements sont les mêmes que via TCP.",
-  "info.sessionExpiry": "Intervalle d'expiration de session MQTT 5 : RabbitMQ conserve la queue d'abonnement aussi longtemps après la déconnexion du client, sous forme de TTL de queue (x-expires), plafonné par mqtt.max_session_expiry_interval_seconds (un jour par défaut). L'expiration des messages MQTT 5 devient le TTL par message. Les abonnements partagés ne sont pas pris en charge."
+  "info.sessionExpiry": "Intervalle d'expiration de session MQTT 5 : RabbitMQ conserve la queue d'abonnement aussi longtemps après la déconnexion du client, sous forme de TTL de queue (x-expires), plafonné par mqtt.max_session_expiry_interval_seconds (un jour par défaut). L'expiration des messages MQTT 5 devient le TTL par message. Les abonnements partagés ne sont pas pris en charge.",
+  "insp.amqpFilter": "Expression de filtre",
+  "insp.amqpFilter.property": "Filtre de propriétés",
+  "insp.amqpFilter.sql": "Filtre SQL",
+  "insp.amqpFilterHint": "Évaluée sur le broker pour chaque message : seuls les messages correspondants sont envoyés.",
+  "insp.propertyFilter": "Filtre de propriétés",
+  "insp.propertyFilterHint": "Un key=value par ligne ; tous doivent correspondre. subject, message-id, correlation-id, reply-to et content-type filtrent les propriétés, les autres clés les propriétés d'application. &p: correspond à un préfixe, &s: à un suffixe.",
+  "insp.sqlFilter": "Expression SQL",
+  "insp.sqlFilterHint": "Par exemple amount > 100 AND region IN ('emea', 'apac'). Les noms simples sont des propriétés d'application ; properties.subject lit une propriété.",
+  "metrics.brokerFiltered": "Filtrés sur le broker",
+  "issue.stream.filterNotApplied": "L'expression de filtre n'est pas appliquée dans cette version",
+  "issue.stream.sqlInvalid": "Le filtre SQL n'est pas appliqué : {{error}}",
+  "info.amqpFilter": "Les AMQP 1.0 consumers d'un stream peuvent attacher une expression de filtre que le broker évalue pour chaque message : filtres de propriétés à partir de 4.1, filtres SQL à partir de 4.2, l'un ou l'autre. Contrairement au Bloom filter, aucun filtrage côté client n'est nécessaire. Dans le simulateur, la routing key remplace le subject AMQP 1.0.",
+  "info.sqlFilter": "Le sous-ensemble SQL de RabbitMQ : comparaisons, arithmétique, AND, OR, NOT, LIKE avec % et _, IN, IS NULL et UTC(). Les mots réservés sont en majuscules ; les noms contenant des caractères spéciaux se placent entre crochets, par exemple [order-id]. Les valeurs inconnues ne correspondent jamais. Les expressions de plus de 4096 caractères ou de plus de 200 tokens ne sont pas appliquées."
 }

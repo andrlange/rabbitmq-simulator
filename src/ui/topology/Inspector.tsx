@@ -40,6 +40,38 @@ import { buildEdges } from "./graph";
 import { EffectiveArgumentsSection, PoliciesSection } from "./Policies";
 import { useProblems } from "./problems";
 
+/** AMQP 1.0 filter expressions for stream consumers: property (4.1) or SQL (4.2). */
+function AmqpFilterFields({ c, version, set }: { c: ConsumerSpec; version: Scenario["rabbitmqVersion"]; set: (fn: (e: ConsumerSpec) => void) => void }) {
+  const { t } = useTranslation();
+  const propertyGate = gateReason(t, "stream.filter.amqp", version);
+  const sqlGate = gateReason(t, "stream.filter.sql", version);
+  const options: Array<Option<ConsumerSpec["amqpFilter"]>> = [
+    { value: "none", label: t("insp.none") },
+    { value: "property", label: t("insp.amqpFilter.property"), disabledReason: propertyGate },
+    { value: "sql", label: t("insp.amqpFilter.sql"), disabledReason: sqlGate },
+  ];
+  return (
+    <>
+      <SelectField
+        label={t("insp.amqpFilter")} info="amqpFilter" value={c.amqpFilter} options={options} hint={t("insp.amqpFilterHint")}
+        onChange={(v) => set((e) => { e.amqpFilter = v; })}
+      />
+      {c.amqpFilter === "property" && (
+        <KeyValueField
+          label={t("insp.propertyFilter")} value={c.propertyFilter} hint={t("insp.propertyFilterHint")}
+          onCommit={(v) => set((e) => { e.propertyFilter = v; })}
+        />
+      )}
+      {c.amqpFilter === "sql" && (
+        <LinesField
+          label={t("insp.sqlFilter")} info="sqlFilter" value={c.sqlFilter === "" ? [] : c.sqlFilter.split("\n")} hint={t("insp.sqlFilterHint")}
+          onCommit={(v) => set((e) => { e.sqlFilter = v.filter((x) => x !== "").join("\n"); })}
+        />
+      )}
+    </>
+  );
+}
+
 /** MQTT or STOMP over WebSocket (Web-MQTT, Web-STOMP plugins). */
 function WebSocketField({ protocol, checked, version, onChange }: { protocol: ClientProtocol; checked: boolean; version: Scenario["rabbitmqVersion"]; onChange: (v: boolean) => void }) {
   const { t } = useTranslation();
@@ -821,6 +853,7 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
       <Section title={t("insp.live")}>
         <dl className="stats">
           {stream && <Stat label={t("metrics.filteredOut")} value={f.num(view?.filteredOut ?? 0)} />}
+          {stream && c.protocol === "amqp10" && c.amqpFilter !== "none" && <Stat label={t("metrics.brokerFiltered")} value={f.num(view?.brokerFiltered ?? 0)} />}
           <Stat label={t("metrics.delivered")} value={f.num(view?.delivered ?? 0)} />
           <Stat label={t("metrics.acked")} value={f.num(view?.acked ?? 0)} />
           <Stat label={t("metrics.requeued")} value={f.num(view?.requeued ?? 0)} />
@@ -936,6 +969,7 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
             label={t("insp.matchUnfiltered")} checked={c.matchUnfiltered} disabled={filterGate !== null || c.filters.length === 0}
             onChange={(b) => set((e) => { e.matchUnfiltered = b; })}
           />
+          {c.protocol === "amqp10" && <AmqpFilterFields c={c} version={version} set={set} />}
           <TextField
             label={t("insp.consumerName")} info="streamConsumerName" mono hint={t("insp.consumerNameHint")} value={c.group ?? ""}
             onCommit={(n) => set((e) => { e.group = n.trim() === "" ? null : n.trim(); })}
