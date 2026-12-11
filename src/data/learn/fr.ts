@@ -584,7 +584,6 @@ export const FR: LearnChapter[] = [
         blocks: [
           { kind: "p", text: "Les membres d'une quorum queue échangent des heartbeats. Quand le leader cesse de répondre, un follower lance une élection pour un nouveau **term** ; le membre qui obtient la majorité des votes devient leader et poursuit. Les messages qu'une majorité avait écrits ne sont pas perdus. Les classic queues n'ont pas de tel mécanisme : leurs données sont indisponibles tant que leur node est arrêté." },
           { kind: "diagram", diagram: "cluster", caption: "Activez la couche pour faire tomber le node du leader.", layers: { failure: "Le node 1 tombe" }, text: "Normalement, le leader du node 1 envoie des heartbeats aux followers des nodes 2 et 3. Avec la couche activée, le node 1 est arrêté : le follower du node 3 vote pour le node 2, qui devient le nouveau leader et continue à répliquer vers le node 3." },
-          { kind: "box", box: "note", title: "Bientôt dans le simulateur", body: ["La simulation de cluster, avec des nodes arrêtables, des partitions réseau et des terms Raft visibles, est en cours de développement. Les démos de cluster seront débloquées lorsqu'elle sera prête."] },
           { kind: "demo", demo: "quorum-failover", text: "Arrêtez le node du leader et regardez l'élection." },
         ],
       },

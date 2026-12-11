@@ -16,8 +16,7 @@ import {
   defaultLink,
   defaultProducer,
   defaultQueue,
-  emptyScenario,
-} from "./scenario";
+  emptyScenario, type ClusterSpec } from "./scenario";
 import type { Version } from "./version";
 
 const PREFIX = { exchange: "x", queue: "q", binding: "b", producer: "p", consumer: "c", link: "l" } as const;
@@ -78,6 +77,15 @@ export class ScenarioBuilder {
     const id = nextId(this.s, "consumer");
     this.s.clients.consumers.push({ ...defaultConsumer(id, name), queue, ...opts });
     return id;
+  }
+
+  /** Turns the scenario into a cluster; returns the node ids (n1, n2, …). */
+  cluster(azs: Array<string | null>, opts: Partial<Omit<ClusterSpec, "nodes">> = {}): string[] {
+    this.s.cluster = {
+      ...this.s.cluster, ...opts,
+      nodes: azs.map((az, i) => ({ id: `n${i + 1}`, name: `rabbit-${i + 1}`, az })),
+    };
+    return this.s.cluster.nodes.map((n) => n.id);
   }
 
   link(kind: LinkKind, source: string, destination: string, opts: Partial<Omit<LinkSpec, "id" | "kind" | "source" | "destination">> = {}): string {

@@ -48,6 +48,8 @@ export type BrokerEvent =
   | { type: "unroutable"; time: number; messageId: number; returned: boolean }
   | { type: "enqueued"; time: number; messageId: number; queue: string }
   | { type: "publish-rejected"; time: number; messageId: number; queue: string }
+  | { type: "queue-unavailable"; time: number; messageId: number; queue: string }
+  | { type: "messages-lost"; time: number; queue: string; count: number; cause: "node-down" | "unsynced-mirror" }
   | { type: "confirmed"; time: number; messageId: number; ack: boolean }
   | {
     type: "delivered"; time: number; messageId: number; queue: string; consumerTag: string; deliveryTag: number; redelivered: boolean;
@@ -963,7 +965,51 @@ export class Broker {
   }
 
   /** Puts a message into a queue, applying TTL, priority, delay and overflow. Returns false if the queue refused it. */
+  /**
+   * Cluster gates, set by the simulation: may the current publisher write to a queue, and
+   * does a queue deliver at all. Null means a single node where everything is reachable.
+   */
+  writeGate: ((queue: string) => boolean) | null = null;
+  readGate: ((queue: string) => boolean) | null = null;
+
+  /** Drops messages after a node failure or a promotion; returns how many were removed. */
+  dropMessages(queueName: string, match: (m: Message) => boolean, cause: "node-down" | "unsynced-mirror"): number {
+    const q = this.queues.get(queueName);
+    if (!q) return 0;
+    const removed = q.removeWhere((qm) => match(qm.message));
+    if (removed.length > 0) this.emit({ type: "messages-lost", time: this.now, queue: queueName, count: removed.length, cause });
+    return removed.length;
+  }
+
+  /** Oldest message id still held by a queue (ready or unacknowledged), or null when empty. */
+  oldestMessageId(queueName: string): number | null {
+    const q = this.queues.get(queueName);
+    if (!q) return null;
+    let min: number | null = null;
+    for (const qm of q.all()) if (min === null || qm.message.id < min) min = qm.message.id;
+    for (const c of this.consumers.values()) {
+      if (c.queue !== queueName) continue;
+      for (const qm of c.unacked.values()) if (min === null || qm.message.id < min) min = qm.message.id;
+    }
+    return min;
+  }
+
+  /** Id the next published message will get (mirrors that join now miss everything before it). */
+  get upcomingMessageId(): number {
+    return this.nextMessageId;
+  }
+
+  /** Lets queues deliver again after the cluster changed. */
+  redispatch(): void {
+    this.dispatchAll();
+  }
+
   private enqueue(queueName: string, message: Message): boolean {
+    if (this.writeGate && !this.writeGate(queueName)) {
+      // No leader the publisher can reach: the message is not stored and the confirm is a nack.
+      this.emit({ type: "queue-unavailable", time: this.now, messageId: message.id, queue: queueName });
+      return false;
+    }
     const stream = this.streams.get(queueName);
     if (stream) {
       const fv = message.properties.headers?.["x-stream-filter-value"];
@@ -1406,6 +1452,7 @@ export class Broker {
    * https://www.rabbitmq.com/docs/consumer-priority
    */
   private dispatch(queueName: string): void {
+    if (this.readGate && !this.readGate(queueName)) return;
     const stream = this.streams.get(queueName);
     if (stream) {
       this.dispatchStream(stream);

@@ -584,7 +584,6 @@ export const DE: LearnChapter[] = [
         blocks: [
           { kind: "p", text: "Die Mitglieder einer Quorum Queue tauschen Heartbeats aus. Antwortet der Leader nicht mehr, startet ein Follower eine Wahl für einen neuen **Term**; das Mitglied mit der Stimmenmehrheit wird Leader und macht weiter. Nachrichten, die eine Mehrheit geschrieben hatte, gehen nicht verloren. Classic Queues haben keinen solchen Mechanismus: Ihre Daten sind nicht verfügbar, solange ihr Node ausgefallen ist." },
           { kind: "diagram", diagram: "cluster", caption: "Schalte den Layer ein, um den Node des Leaders ausfallen zu lassen.", layers: { failure: "Node 1 fällt aus" }, text: "Normalerweise sendet der Leader auf Node 1 Heartbeats an die Follower auf Node 2 und Node 3. Bei eingeschaltetem Layer ist Node 1 ausgefallen: Der Follower auf Node 3 stimmt für Node 2, der neuer Leader wird und weiter zu Node 3 repliziert." },
-          { kind: "box", box: "note", title: "Kommt in den Simulator", body: ["Die Cluster-Simulation mit stoppbaren Nodes, Netzwerk-Partitionen und sichtbaren Raft-Terms ist in Arbeit. Die Cluster-Demos werden freigeschaltet, sobald sie fertig ist."] },
           { kind: "demo", demo: "quorum-failover", text: "Stoppe den Node des Leaders und sieh dir die Wahl an." },
         ],
       },

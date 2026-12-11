@@ -226,15 +226,21 @@ Milestones are the order of implementation. Every item is version-gated where ap
   shovel, federation
 
 ### M5 – Cluster simulation
-- Several nodes with optional AZ tags; stop/start nodes, draw network partitions
-- Metadata store: Mnesia (≤4.2), Khepri (experimental 3.13, default 4.2, only store ≥4.3), effect on partitions
-- Partition strategies `ignore`, `pause_minority`, `autoheal` (≤4.2); Raft/Khepri behaviour from 4.3
-- **Classic mirrored queues** (≤3.13): `ha-mode`, `ha-params`, `ha-sync-mode`, promotion, sync
-- **Quorum queues**: members, leader election (Raft terms visible), quorum loss, add/shrink/grow,
-  rebalance, leader locator (`client-local`, `balanced`), AZ placement (≥4.4)
-- **Streams**: leader + replicas, reading from replicas, behaviour on failure
-- Exclusive / non-replicated queues bound to a node; client connections and reconnects
-- Several clusters side by side (federation/shovel between them)
+- [x] Several nodes with optional AZ tags; stop/start nodes, isolate a node, heal; scheduled failures in the scenario
+- [x] Metadata store: Mnesia (≤4.2), Khepri (experimental 3.13, default 4.2, only store ≥4.3), effect on partitions
+- [x] Partition strategies `ignore`, `pause_minority`, `autoheal` (≤4.2); Raft/Khepri behaviour from 4.3
+- [x] **Classic mirrored queues** (≤3.13): `ha-mode`, `ha-params`, `ha-sync-mode`, promotion of the oldest mirror,
+  data loss on unsynchronised promotion; `ha-*` policies in `definitions.json`
+- [x] **Quorum queues**: members, leader election (Raft terms visible), quorum loss, grow/shrink, rebalance,
+  leader locator (`client-local`, `balanced` ≥3.10), initial group size, AZ placement (≥4.4)
+- [x] **Streams**: leader + replicas, reading from replicas, election on failure
+- [x] Classic queues bound to their node (unavailable while down, transient messages lost); client connections
+  to a node and automatic reconnects
+- [x] Cluster view (node columns, replica table, settings, scheduled failures), placement in the inspector,
+  canvas badges; demos: quorum failover, network partition, classic queue on a failed node, classic mirrored,
+  stream replicas
+- [ ] Several clusters side by side (federation/shovel between them)
+- [ ] Exclusive queues bound to the declaring connection (needs connections, see M1)
 
 ### Cross-cutting
 - **Version selector** (3.5 … 4.4). On change: diff dialog "what changes for this scenario?"

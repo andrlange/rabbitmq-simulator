@@ -188,7 +188,8 @@ describe("definitions.json", () => {
     expect(r?.skipped).toBe(1);
     expect(r?.scenario.topology.queues[0]?.type).toBe("quorum");
     expect(r?.scenario.topology.queues[0]?.deliveryLimit).toBe(5);
-    expect(r?.scenario.topology.queues[0]?.extraArguments).toEqual({ "x-quorum-initial-group-size": 3 });
+    // The initial group size is a placement field; other unknown arguments stay as they are.
+    expect(r?.scenario.topology.queues[0]).toMatchObject({ replicas: 3, extraArguments: {} });
     expect(r?.scenario.topology.exchanges.map((x) => x.name)).toEqual(["amq.topic"]);
     expect(r?.scenario.topology.bindings).toHaveLength(1);
   });

@@ -584,7 +584,6 @@ export const EN: LearnChapter[] = [
         blocks: [
           { kind: "p", text: "Members of a quorum queue exchange heartbeats. When the leader stops answering, a follower starts an election for a new **term**; the member that gets a majority of votes becomes leader and continues. Messages that a majority had written are not lost. Classic queues have no such mechanism: their data is unavailable while their node is down." },
           { kind: "diagram", diagram: "cluster", caption: "Switch on the layer to fail the leader's node.", layers: { failure: "Node 1 fails" }, text: "Normally the leader on node 1 sends heartbeats to the followers on node 2 and node 3. With the layer switched on, node 1 is down: the follower on node 3 votes for node 2, which becomes the new leader and continues to replicate to node 3." },
-          { kind: "box", box: "note", title: "Coming to the simulator", body: ["The cluster simulation with stoppable nodes, network partitions and visible Raft terms is being built. The cluster demos unlock when it is ready."] },
           { kind: "demo", demo: "quorum-failover", text: "Stop the leader's node and watch the election." },
         ],
       },

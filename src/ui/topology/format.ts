@@ -78,6 +78,21 @@ export function traceText(t: TFunction, e: TraceEvent): string {
     case "link-dropped": return t("trace.linkDropped", { link: p["link"], hops: p["hops"] });
     case "link-done": return t("trace.linkDone", { link: p["link"], count: p["count"] });
     case "link-error": return t("trace.linkError", { link: p["link"] });
+    case "node-state": return t(`trace.node.${String(p["state"])}`, { node: p["node"], cause: t(`cluster.cause.${String(p["cause"])}`) });
+    case "partition": return Number(p["count"]) > 1 ? t("trace.partition", { groups: p["groups"] }) : t("trace.healed");
+    case "leader-lost": return t("trace.leaderLost", { queue: p["queue"], node: p["node"], term: p["term"] });
+    case "leader-elected": return t("trace.leaderElected", { queue: p["queue"], node: p["node"], term: p["term"] });
+    case "quorum-lost": return t("trace.quorumLost", { queue: p["queue"], available: p["available"], needed: p["needed"] });
+    case "mirror-promoted": return t(p["synced"] === true ? "trace.mirrorPromoted" : "trace.mirrorPromotedUnsynced", { queue: p["queue"], node: p["node"] });
+    case "mirror-added": return t(p["synced"] === true ? "trace.mirrorAdded" : "trace.mirrorAddedUnsynced", { queue: p["queue"], node: p["node"] });
+    case "member-added": return t("trace.memberAdded", { queue: p["queue"], node: p["node"] });
+    case "member-removed": return t("trace.memberRemoved", { queue: p["queue"], node: p["node"] });
+    case "node-restarted": return t("trace.nodeRestarted", { node: p["node"] });
+    case "messages-lost": return t(`trace.messagesLost.${String(p["cause"])}`, { queue: p["queue"], count: Number(p["count"]) });
+    case "queue-unavailable": return t("trace.queueUnavailable", { queue: p["queue"] });
+    case "client-disconnected": return t("trace.clientDisconnected", { client: p["client"], node: p["node"] });
+    case "client-reconnected": return t("trace.clientReconnected", { client: p["client"], node: p["node"] });
+    case "consumer-waiting": return t("trace.consumerWaiting", { consumer: p["consumer"], queue: p["queue"] });
     case "subscribed": return t("trace.subscribed", { consumer: p["consumer"], queue: p["queue"], exchange: p["exchange"], filters: p["filters"] });
     default: return e.type;
   }

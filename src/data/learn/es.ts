@@ -584,7 +584,6 @@ export const ES: LearnChapter[] = [
         blocks: [
           { kind: "p", text: "Los miembros de una quorum queue intercambian heartbeats. Cuando el leader deja de responder, un follower inicia una elección para un nuevo **term**; el miembro que obtiene la mayoría de votos se convierte en leader y continúa. Los mensajes que una mayoría había escrito no se pierden. Las classic queues no tienen un mecanismo así: sus datos no están disponibles mientras su node está caído." },
           { kind: "diagram", diagram: "cluster", caption: "Activa la capa para hacer fallar el node del leader.", layers: { failure: "Falla el node 1" }, text: "Normalmente el leader del node 1 envía heartbeats a los followers del node 2 y del node 3. Con la capa activada, el node 1 está caído: el follower del node 3 vota por el node 2, que se convierte en el nuevo leader y sigue replicando al node 3." },
-          { kind: "box", box: "note", title: "Próximamente en el simulador", body: ["Se está construyendo la simulación de cluster, con nodes que se pueden detener, particiones de red y terms de Raft visibles. Las demos de cluster se desbloquearán cuando esté lista."] },
           { kind: "demo", demo: "quorum-failover", text: "Detén el node del leader y observa la elección." },
         ],
       },

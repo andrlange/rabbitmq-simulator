@@ -36,7 +36,7 @@ describe("demo catalog", () => {
     const hinted = runnable.filter((e) => lint(e.build!("4.4")).length > 0).map((e) => e.id);
     expect(hinted).toEqual([
       "alternate-exchange", "overflow-dlx", "ttl-expiry", "quorum-poison", "classic-vs-quorum", "quorum-delayed-retry",
-      "stream-replay", "super-stream", "stream-filter", "amqp10-outcomes", "event-exchange", "shovel",
+      "stream-replay", "super-stream", "stream-filter", "amqp10-outcomes", "event-exchange", "shovel", "classic-mirrored", "stream-replicas",
     ]);
     for (const e of hinted) {
       const codes = new Set(lint(CATALOG.find((x) => x.id === e)!.build!("4.4")).map((h) => h.code));

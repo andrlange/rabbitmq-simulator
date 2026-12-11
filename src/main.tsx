@@ -8,6 +8,7 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/topology.css";
 import "./styles/learn.css";
+import "./styles/cluster.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { initI18n } from "./i18n";

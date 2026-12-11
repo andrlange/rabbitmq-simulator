@@ -78,6 +78,8 @@ export const FEATURES = {
   "protocol.amqp10.core": { since: "4.0" },
   "protocol.stream": { since: "3.9" },
   // cluster
+  "queue.leaderLocator": { since: "3.10" },
+  "qq.azPlacement": { since: "4.4" },
   "metadata.khepri": { since: "3.13" },
   "metadata.khepriDefault": { since: "4.2" },
   "metadata.mnesia": { since: "3.5", removed: "4.3" },

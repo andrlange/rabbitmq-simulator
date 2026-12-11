@@ -584,7 +584,6 @@ export const NL: LearnChapter[] = [
         blocks: [
           { kind: "p", text: "Members van een quorum queue wisselen heartbeats uit. Als de leader niet meer antwoordt, start een follower een verkiezing voor een nieuwe **term**; de member die een meerderheid van de stemmen krijgt, wordt leader en gaat verder. Messages die een meerderheid had weggeschreven gaan niet verloren. Classic queues hebben zo'n mechanisme niet: hun data is niet beschikbaar zolang hun node uit de lucht is." },
           { kind: "diagram", diagram: "cluster", caption: "Zet de laag aan om de node van de leader uit te laten vallen.", layers: { failure: "Node 1 valt uit" }, text: "Normaal stuurt de leader op node 1 heartbeats naar de followers op node 2 en node 3. Met de laag aan is node 1 uitgevallen: de follower op node 3 stemt op node 2, die de nieuwe leader wordt en blijft repliceren naar node 3." },
-          { kind: "box", box: "note", title: "Komt naar de simulator", body: ["De clustersimulatie met stopbare nodes, network partitions en zichtbare Raft-terms is in de maak. De cluster-demo's worden ontgrendeld zodra die klaar is."] },
           { kind: "demo", demo: "quorum-failover", text: "Stop de node van de leader en zie de verkiezing." },
         ],
       },

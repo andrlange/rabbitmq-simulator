@@ -13,7 +13,10 @@ export type SimCommand =
   | { type: "speed"; speed: number }
   | { type: "publish"; producerId: string }
   | { type: "consumer"; consumerId: string; active: boolean }
-  | { type: "purge"; queueId: string };
+  | { type: "purge"; queueId: string }
+  | { type: "cluster"; action: ClusterCommand; node: string | null };
+
+export type ClusterCommand = "stop" | "start" | "isolate" | "heal" | "grow" | "shrink" | "rebalance";
 
 export interface HostSnapshot extends SimState {
   running: boolean;

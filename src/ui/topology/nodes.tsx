@@ -153,9 +153,38 @@ function StreamNode({ id, q, selected }: { id: string; q: QueueSpec; selected: b
         <span>{t("queue.unackedN", { n: f.num(view?.unacked ?? 0) })}</span>
       </div>
       {badges.length > 0 && <div className="n-badges">{badges.map((b) => <span key={b}>{b}</span>)}</div>}
+      <QueuePlace id={id} />
       <ProblemMarker id={id} />
     </div>
   );
+}
+
+/** Cluster placement of a queue: leader node and term, or why it is unavailable. */
+function QueuePlace({ id }: { id: string }) {
+  const { t } = useTranslation();
+  // Select the stable snapshot object; a filtered array would be new on every call.
+  const cluster = useSim((s) => s.snap?.cluster ?? null);
+  const sets = cluster?.replicas.filter((r) => r.queueId === id) ?? [];
+  const nodes = cluster?.nodes;
+  const r = sets[0];
+  if (!r || !nodes) return null;
+  const name = nodes.find((n) => n.id === r.leader)?.name ?? "";
+  const text = r.electing ? t("cluster.badge.electing")
+    : !r.available ? t("cluster.badge.unavailable")
+    : sets.length > 1 ? t("cluster.badge.partitions", { n: sets.length })
+    : r.kind === "classic" ? t("cluster.badge.on", { node: name })
+    : t("cluster.badge.leader", { node: name, term: r.term });
+  return <span className={`node-place${r.available && !r.electing ? "" : " bad"}`}>{text}</span>;
+}
+
+/** Node a client is connected to. */
+function ClientPlace({ id, kind }: { id: string; kind: "producer" | "consumer" }) {
+  const { t } = useTranslation();
+  const node = useSim((s) => (kind === "producer" ? s.snap?.producers[id]?.node : s.snap?.consumers[id]?.node));
+  const name = useSim((s) => s.snap?.cluster?.nodes.find((n) => n.id === node)?.name);
+  const cluster = useSim((s) => (s.snap?.cluster ?? null) !== null);
+  if (!cluster) return null;
+  return <span className={`node-place${node === null ? " bad" : ""}`}>{node === null || name === undefined ? t("cluster.badge.offline") : t("cluster.badge.via", { node: name })}</span>;
 }
 
 export function QueueNode({ id, selected }: NodeProps<TopoNode>) {
@@ -203,6 +232,7 @@ export function QueueNode({ id, selected }: NodeProps<TopoNode>) {
         {delayed > 0 && <span>{t("queue.delayedN", { n: f.num(delayed) })}</span>}
       </div>
       {badges.length > 0 && <div className="n-badges">{badges.map((b) => <span key={b}>{b}</span>)}</div>}
+      <QueuePlace id={id} />
       <ProblemMarker id={id} />
     </div>
   );
@@ -224,6 +254,7 @@ export function ProducerNode({ id, selected }: NodeProps<TopoNode>) {
       <span className="n-name">{p.name}</span>
       <span className="n-sub">{pattern}</span>
       <span className="n-stats">{t("producer.publishedN", { n: f.num(view?.published ?? 0) })}{view?.stopped && p.exchange !== null ? `, ${t("producer.stopped")}` : ""}</span>
+      <ClientPlace id={id} kind="producer" />
       <button type="button" className="n-btn nodrag" onClick={() => simSend({ type: "publish", producerId: id })} disabled={p.exchange === null}>
         {t("producer.publishOne")}
       </button>
@@ -250,6 +281,7 @@ export function ConsumerNode({ id, selected }: NodeProps<TopoNode>) {
         {t("consumer.ackedN", { n: f.num(view?.acked ?? 0) })}, {t("consumer.unackedN", { n: f.num(view?.unacked ?? 0) })}
         {c.autoAck && (view?.buffered ?? 0) > 0 ? `, ${t("consumer.bufferedN", { n: f.num(view?.buffered ?? 0) })}` : ""}
       </span>
+      <ClientPlace id={id} kind="consumer" />
       <button
         type="button" className="n-btn nodrag" aria-pressed={active} disabled={c.queue === null}
         onClick={() => simSend({ type: "consumer", consumerId: id, active: !active })}

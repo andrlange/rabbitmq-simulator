@@ -1,0 +1,53 @@
+/* Cluster view: node columns, partitions, replica roles. Colour is never the only signal:
+   every state and role is also written out, isolated nodes get a dashed border. */
+.cl-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
+.cl-status { border-left: 3px solid var(--ok); background: var(--ok-soft); padding: 0.625rem 0.875rem; margin-bottom: 1rem; }
+.cl-status.bad { border-left-color: var(--danger); background: var(--danger-soft); }
+.cl-status ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+
+.cl-nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.cl-node { border: 1px solid var(--line-strong); border-radius: var(--r-ctl); background: var(--surface); padding: 0.875rem; min-width: 0; }
+.cl-node header { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; margin-bottom: 0.5rem; }
+.cl-node h2 { font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.cl-node.s-down, .cl-node.s-paused { background: var(--bg); }
+.cl-node.isolated { border-style: dashed; border-color: var(--danger); }
+.cl-state { font-size: 0.8125rem; font-weight: 700; white-space: nowrap; }
+.cl-state.up { color: var(--ok); }
+.cl-state.down { color: var(--danger); }
+.cl-state.paused { color: var(--warn); }
+.cl-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.125rem 0.75rem; margin: 0 0 0.75rem; font-size: 0.875rem; }
+.cl-facts dt { color: var(--ink-2); }
+.cl-facts dd { margin: 0; }
+.cl-actions { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-bottom: 0.5rem; }
+.cl-reps { list-style: none; margin: 0; padding: 0; }
+.cl-reps li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.375rem 0; border-top: 1px solid var(--line); font-size: 0.875rem; }
+.cl-reps code { overflow-wrap: anywhere; }
+.cl-role { font-weight: 600; white-space: nowrap; color: var(--ink-2); }
+.cl-role.leader { color: var(--primary); }
+.cl-role.down, .cl-role.unreachable { color: var(--danger); }
+.cl-role.unsynced { color: var(--warn); }
+
+.cl-section { margin-bottom: 1.5rem; min-width: 0; }
+.cl-section h2 { font-size: 1.125rem; margin-bottom: 0.5rem; }
+.cl-section h3 { font-size: 1rem; margin: 1rem 0 0.5rem; }
+.cl-section .label-row h2 { margin-bottom: 0; }
+.cl-section .label-row { margin-bottom: 0.5rem; }
+.table-wrap { overflow-x: auto; }
+.cl-table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
+.cl-table th, .cl-table td { text-align: left; padding: 0.375rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.cl-table thead th { color: var(--ink-2); font-weight: 600; }
+
+.cl-config { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 1.5rem; }
+.cl-config .field { max-width: 24rem; }
+.cl-nodelist, .cl-events { list-style: none; margin: 0 0 0.75rem; padding: 0; }
+.cl-nodelist li, .cl-events li { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; padding: 0.5rem 0; border-top: 1px solid var(--line); }
+.cl-nodelist li .field, .cl-events li .field { flex: 1 1 8rem; margin: 0; }
+.cl-nodelist li > button, .cl-events li > button { margin-bottom: 0.125rem; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.cl-members { list-style: none; margin: 0.5rem 0 0; padding: 0; font-size: 0.875rem; }
+.cl-members li { display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; padding: 0.25rem 0; border-top: 1px solid var(--line); }
+
+/* Canvas: placement badge under queue and client names. */
+.node-place { display: block; font-size: 0.75rem; color: var(--ink-2); }
+.node-place.bad { color: var(--danger); font-weight: 600; }

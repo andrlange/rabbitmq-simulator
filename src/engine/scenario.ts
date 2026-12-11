@@ -69,6 +69,26 @@ export interface QueueSpec {
   initialOffset: "first" | "last" | "next" | null;
   /** Arguments the editor has no field for (kept from imports). */
   extraArguments: Arguments;
+  /** Cluster: node the queue is declared on (leader for client-local), or null for the first node. */
+  node: string | null;
+  /** Cluster: x-queue-leader-locator (x-queue-master-locator min-masters before 3.10). */
+  leaderLocator: LeaderLocator;
+  /** Cluster: quorum x-quorum-initial-group-size / stream x-initial-cluster-size; null = default. */
+  replicas: number | null;
+  /** Cluster 4.4+: place quorum members in different availability zones first (model of AZ-aware placement). */
+  azPlacement: boolean;
+  /** Classic mirrored queues (≤3.13), set by a policy: ha-mode, ha-params, ha-sync-mode. */
+  mirroring: Mirroring | null;
+}
+
+export const LEADER_LOCATORS = ["client-local", "balanced"] as const;
+export type LeaderLocator = (typeof LEADER_LOCATORS)[number];
+
+export interface Mirroring {
+  mode: "all" | "exactly";
+  /** ha-params for exactly: number of replicas including the master. */
+  count: number;
+  sync: "manual" | "automatic";
 }
 
 export interface BindingSpec {
@@ -129,6 +149,9 @@ export interface ProducerSpec {
   protocol: ClientProtocol;
   /** MQTT publish QoS: 0 at most once, 1 at least once (PUBACK = confirm). */
   mqttQos: 0 | 1;
+  /** Cluster: node the client connects to (null = first node), and whether it reconnects elsewhere. */
+  node: string | null;
+  reconnect: boolean;
 }
 
 export interface ConsumerSpec {
@@ -173,6 +196,8 @@ export interface ConsumerSpec {
   topicFilters: string[];
   /** MQTT subscription QoS: 0 (no acknowledgements) or 1 (PUBACK). */
   mqttQos: 0 | 1;
+  node: string | null;
+  reconnect: boolean;
 }
 
 /**
@@ -237,6 +262,7 @@ export interface Scenario {
   layout: Record<string, Point>;
   broker: BrokerSpec;
   links: LinkSpec[];
+  cluster: ClusterSpec;
 }
 
 /**
@@ -281,6 +307,41 @@ export function defaultLink(id: string, kind: LinkKind, source: string, destinat
   };
 }
 
+/**
+ * Simulated cluster. No nodes means a single broker without cluster behaviour.
+ * https://www.rabbitmq.com/docs/clustering
+ */
+export interface NodeSpec {
+  id: string;
+  name: string;
+  /** Availability zone tag (node_tags.az), or null. */
+  az: string | null;
+}
+
+export const PARTITION_HANDLINGS = ["ignore", "pause_minority", "autoheal"] as const;
+export type PartitionHandling = (typeof PARTITION_HANDLINGS)[number];
+export const CLUSTER_ACTIONS = ["stop", "start", "isolate", "heal"] as const;
+export type ClusterAction = (typeof CLUSTER_ACTIONS)[number];
+
+/** A failure or repair the scenario plays at a fixed time (heal ignores the node). */
+export interface ClusterEventSpec {
+  at: number;
+  action: ClusterAction;
+  node: string | null;
+}
+
+export interface ClusterSpec {
+  nodes: NodeSpec[];
+  partitionHandling: PartitionHandling;
+  /** Mnesia (≤4.2) or Khepri (experimental 3.13, default 4.2, only store from 4.3). */
+  metadataStore: "mnesia" | "khepri";
+  events: ClusterEventSpec[];
+}
+
+export function defaultCluster(): ClusterSpec {
+  return { nodes: [], partitionHandling: "pause_minority", metadataStore: "mnesia", events: [] };
+}
+
 export type NodeKind = "producer" | "exchange" | "queue" | "consumer";
 
 export function emptyScenario(version: Version = LATEST_VERSION): Scenario {
@@ -295,6 +356,7 @@ export function emptyScenario(version: Version = LATEST_VERSION): Scenario {
     layout: {},
     broker: defaultBroker(),
     links: [],
+    cluster: defaultCluster(),
   };
 }
 
@@ -316,6 +378,7 @@ export function defaultQueue(id: string, name: string): QueueSpec {
     maxPriority: null, deadLetterExchange: null, deadLetterRoutingKey: null, lazy: false, singleActiveConsumer: false,
     deliveryLimit: null, deadLetterStrategy: "at-most-once", delayedRetry: null, consumerTimeout: null,
     maxAge: null, maxSegmentSizeBytes: null, partitions: ["0", "1", "2"], initialOffset: null, extraArguments: {},
+    node: null, leaderLocator: "client-local", replicas: null, azPlacement: false, mirroring: null,
   };
 }
 
@@ -323,7 +386,7 @@ export function defaultProducer(id: string, name: string): ProducerSpec {
   return {
     id, name, exchange: null, routingKeys: [""], pattern: "constant", rate: 1, burstSize: 10, burstIntervalMs: 5000,
     limit: null, bodySize: 1024, persistent: true, priority: null, expiration: null, headers: {}, mandatory: false, confirms: true, delayMs: null,
-    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1,
+    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, node: null, reconnect: true,
   };
 }
 
@@ -332,7 +395,7 @@ export function defaultConsumer(id: string, name: string): ConsumerSpec {
     id, name, queue: null, prefetch: 10, autoAck: false, processingMs: 500, processing: "fixed",
     failureRate: 0, onFailure: "requeue", priority: 0, active: true,
     offset: "default", offsetValue: 0, filters: [], matchUnfiltered: false, group: null, singleActive: false, trackOffsets: false,
-    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1,
+    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, node: null, reconnect: true,
   };
 }
 
@@ -369,6 +432,7 @@ export function queueArguments(s: Scenario, q: QueueSpec): Arguments {
     }
     if (q.consumerTimeout !== null) args["x-consumer-timeout"] = q.consumerTimeout;
   }
+  placementArguments(q, args);
   return args;
 }
 
@@ -380,7 +444,19 @@ export function streamArguments(q: QueueSpec): Arguments {
   if (q.maxAge !== null) args["x-max-age"] = q.maxAge;
   if (q.maxSegmentSizeBytes !== null) args["x-stream-max-segment-size-bytes"] = q.maxSegmentSizeBytes;
   if (q.initialOffset !== null) args["x-stream-initial-offset"] = q.initialOffset;
+  placementArguments(q, args);
   return args;
+}
+
+/**
+ * Placement arguments: x-queue-leader-locator (3.10+) and the initial member count.
+ * https://www.rabbitmq.com/docs/clustering#replica-placement
+ */
+function placementArguments(q: QueueSpec, args: Arguments): void {
+  if (q.leaderLocator !== "client-local") args["x-queue-leader-locator"] = q.leaderLocator;
+  if (q.replicas === null) return;
+  if (q.type === "quorum") args["x-quorum-initial-group-size"] = q.replicas;
+  else if (q.type === "stream" || q.type === "super-stream") args["x-initial-cluster-size"] = q.replicas;
 }
 
 /** Is this id a super stream (a valid producer target)? */
@@ -507,6 +583,8 @@ export function parseScenario(input: unknown): ParseResult {
       maxAge: strOrNull(o, "maxAge"), maxSegmentSizeBytes: intOrNull(o, "maxSegmentSizeBytes", 1),
       partitions: stringsOf(o["partitions"], ["0", "1", "2"]),
       initialOffset: o["initialOffset"] === "first" || o["initialOffset"] === "last" || o["initialOffset"] === "next" ? o["initialOffset"] : null,
+      node: strOrNull(o, "node"), leaderLocator: oneOf(o["leaderLocator"], LEADER_LOCATORS, "client-local"),
+      replicas: intOrNull(o, "replicas", 1), azPlacement: bool(o, "azPlacement", false), mirroring: mirroringOf(o["mirroring"]),
     });
   }
   const producers: ProducerSpec[] = [];
@@ -523,6 +601,7 @@ export function parseScenario(input: unknown): ParseResult {
       mandatory: bool(o, "mandatory", false), confirms: bool(o, "confirms", true), delayMs: intOrNull(o, "delayMs"),
       filterValues: stringsOf(o["filterValues"], []), superStreamRouting: o["superStreamRouting"] === "key" ? "key" : "hash",
       protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
+      node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true),
     });
   }
   const consumers: ConsumerSpec[] = [];
@@ -540,6 +619,7 @@ export function parseScenario(input: unknown): ParseResult {
       singleActive: bool(o, "singleActive", false), trackOffsets: bool(o, "trackOffsets", false),
       protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), subscribeTo: strOrNull(o, "subscribeTo"),
       topicFilters: stringsOf(o["topicFilters"], ["#"]), mqttQos: o["mqttQos"] === 0 ? 0 : 1,
+      node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true),
     });
   }
 
@@ -585,7 +665,39 @@ export function parseScenario(input: unknown): ParseResult {
       layout,
       broker: brokerOf(input["broker"]),
       links: linksOf(input["links"], new Set(exchanges.map((x) => x.id)), new Set(queues.map((q) => q.id))),
+      cluster: clusterOf(input["cluster"]),
     },
+  };
+}
+
+function mirroringOf(v: unknown): Mirroring | null {
+  if (!isObj(v)) return null;
+  return {
+    mode: v["mode"] === "exactly" ? "exactly" : "all", count: Math.trunc(num(v, "count", 2, 1, 100)),
+    sync: v["sync"] === "automatic" ? "automatic" : "manual",
+  };
+}
+
+function clusterOf(v: unknown): ClusterSpec {
+  const d = defaultCluster();
+  if (!isObj(v)) return d;
+  const nodes: NodeSpec[] = [];
+  for (const o of list(v["nodes"])) {
+    if (typeof o["id"] !== "string" || nodes.some((n) => n.id === o["id"])) continue;
+    nodes.push({ id: o["id"], name: str(o, "name", o["id"]), az: strOrNull(o, "az") });
+  }
+  const ids = new Set(nodes.map((n) => n.id));
+  const events: ClusterEventSpec[] = [];
+  for (const o of list(v["events"])) {
+    const node = strOrNull(o, "node");
+    const action = oneOf(o["action"], CLUSTER_ACTIONS, "stop");
+    if (action !== "heal" && (node === null || !ids.has(node))) continue;
+    events.push({ at: Math.trunc(num(o, "at", 0, 0)), action, node: action === "heal" ? null : node });
+  }
+  events.sort((a, b) => a.at - b.at);
+  return {
+    nodes, partitionHandling: oneOf(v["partitionHandling"], PARTITION_HANDLINGS, d.partitionHandling),
+    metadataStore: v["metadataStore"] === "khepri" ? "khepri" : "mnesia", events,
   };
 }
 

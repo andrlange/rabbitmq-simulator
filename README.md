@@ -30,10 +30,13 @@ Early development. What works today:
 - **Demo catalog**: 21 ready-made queueing scenarios (work queue, pub/sub, routing,
   topics, headers, retry with dead lettering, alternate exchange, overflow, priorities,
   TTL, prefetch, auto-ack, exchange-to-exchange, mandatory, consumer priority, single
-  active consumer, poison messages, classic vs. quorum, quorum priorities, delayed retry)
-  and 4 streaming scenarios (replay, retention, super stream, filtering).
+  active consumer, poison messages, classic vs. quorum, quorum priorities, delayed retry),
+  4 streaming scenarios (replay, retention, super stream, filtering), 8 protocol and plugin
+  scenarios (consistent hash, delayed exchange, MQTT sensors, AMQP 1.0 outcomes, memory alarm,
+  event exchange, shovel, federation) and 5 cluster scenarios (quorum failover, network
+  partition, classic queue on a failed node, classic mirrored queue, stream replicas).
 - **Info buttons**: every component and option has an (i) button with a short explanation.
-- **Learning path**: nine chapters from the first message to clusters (exchanges, delivery,
+- **Learning path**: ten chapters from "What is RabbitMQ?" to clusters (exchanges, delivery,
   reliability, quorum queues, streams, super streams, clusters, glossary) in all six languages,
   with diagrams that can be layered and animated (each with a text version), short quizzes,
   "open in the simulator" links to the demos, progress kept in the browser, and a
@@ -52,7 +55,15 @@ Early development. What works today:
   Streams are append-only logs with chunks, segments and retention by size or age;
   consumers start at first, last, next, an offset or a timestamp, can filter by value,
   track offsets on the broker and use single active consumer; super streams partition
-  by murmur3 hash or key. All of these are gated by the selected RabbitMQ version.
+  by murmur3 hash or key. Client profiles for AMQP 0-9-1, AMQP 1.0, MQTT 3.1.1/5, STOMP and
+  the stream protocol; consistent-hash, local-random, delayed-message and event exchanges;
+  shovels and federation; memory and disk alarms, message size and vhost limits; message
+  interceptors. All of these are gated by the selected RabbitMQ version.
+- **Cluster simulation**: nodes with availability zones, stop/start/isolate/heal and scheduled
+  failures, Mnesia partition handling (`ignore`, `pause_minority`, `autoheal`) and Khepri,
+  quorum queue and stream leader elections with visible Raft terms, quorum loss, grow, shrink
+  and rebalance, leader locators and AZ placement, classic mirrored queues (3.x) with
+  synchronised and unsynchronised promotion, and clients that reconnect to another node.
 - **App shell**: light, dark and system themes, six languages (EN, DE, ES, IT, FR, NL),
   version selector, responsive layout down to phones.
 - **Version guide**: what is new in each version from 3.5 to 4.4.
@@ -60,8 +71,7 @@ Early development. What works today:
 Throughput, latency and memory figures are model values, not measurements of a real
 broker.
 
-Next up: protocols and plugins, then the cluster simulation. See
-[CLAUDE.md](CLAUDE.md) for the full scope and milestones.
+See [CLAUDE.md](CLAUDE.md) for the full scope and the remaining items.
 
 The [design mock](mocks/index.html) shows where the UI is heading.
 

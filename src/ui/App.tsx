@@ -9,6 +9,7 @@ import { startSession } from "./topology/session";
 import { TopologyView } from "./topology/TopologyView";
 import { SimplePlaceholder } from "./views/Placeholder";
 import { VersionsView } from "./views/VersionsView";
+import { ClusterView } from "./cluster/ClusterView";
 import { LearnView } from "./learn/LearnView";
 
 export function App() {
@@ -39,7 +40,7 @@ export function App() {
           <main className="view" id="workspace" tabIndex={-1}>
             {route === "topology" && <TopologyView />}
             {route === "streams" && <SimplePlaceholder titleKey="streams.title" bodyKey="streams.empty" />}
-            {route === "cluster" && <SimplePlaceholder titleKey="cluster.title" bodyKey="cluster.empty" />}
+            {route === "cluster" && <ClusterView />}
             {route === "learn" && <LearnView />}
             {route === "versions" && <VersionsView />}
           </main>

@@ -230,6 +230,22 @@ export class MessageQueue {
     return [...this.list(Infinity), ...this.pendingDeadLetters.map((p) => p.qm)];
   }
 
+  /** Removes every ready or delayed message that matches (node failure, lost mirror data). */
+  removeWhere(match: (qm: QueuedMessage) => boolean): QueuedMessage[] {
+    const out: QueuedMessage[] = [];
+    for (const level of this.levels) {
+      const keep = level.filter((qm) => !match(qm));
+      for (const qm of level) if (match(qm)) out.push(qm);
+      this.ready -= level.length - keep.length;
+      level.splice(0, level.length, ...keep);
+    }
+    const delayedKeep = this.delayed.filter((qm) => !match(qm));
+    for (const qm of this.delayed) if (match(qm)) out.push(qm);
+    this.delayed.splice(0, this.delayed.length, ...delayedKeep);
+    for (const qm of out) this.bytes -= qm.message.bodySize;
+    return out;
+  }
+
   purge(): QueuedMessage[] {
     const all = [...this.levels.flatMap((l) => l.splice(0)), ...this.delayed.splice(0)];
     this.ready = 0;

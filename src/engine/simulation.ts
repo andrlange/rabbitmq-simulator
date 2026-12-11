@@ -23,6 +23,8 @@ import {
   streamArguments,
 } from "./scenario";
 import type { FeatureId } from "./features";
+import { Cluster, type ClusterChange, type MemberRole, type NodeState, type ReplicaKind } from "./cluster";
+import type { ClusterAction } from "./scenario";
 import { type ScheduledEvent, Scheduler } from "./scheduler";
 
 // ------------------------------------------------------------------ edge ids
@@ -56,7 +58,10 @@ export type TraceType =
   | "dead-letter-pending" | "consumer-timeout" | "active-consumer"
   | "appended" | "retention" | "chunk-skipped" | "client-filtered"
   | "delayed" | "alarm" | "broker-event" | "connection-refused" | "publisher-blocked" | "publisher-unblocked"
-  | "unroutable-released" | "subscribed" | "link-transferred" | "link-dropped" | "link-done" | "link-error";
+  | "unroutable-released" | "subscribed" | "link-transferred" | "link-dropped" | "link-done" | "link-error"
+  | "node-state" | "partition" | "leader-lost" | "leader-elected" | "quorum-lost" | "mirror-promoted" | "mirror-added"
+  | "member-added" | "member-removed" | "node-restarted" | "messages-lost" | "queue-unavailable"
+  | "client-disconnected" | "client-reconnected" | "consumer-waiting";
 
 export interface TraceEvent {
   seq: number;
@@ -149,6 +154,8 @@ export interface ProducerView {
   stopped: boolean;
   /** Waiting because a resource alarm blocks publishing connections. */
   blocked: boolean;
+  /** Cluster: node the client is connected to, or null while disconnected. */
+  node: string | null;
 }
 
 /** Broker-wide view: resource usage against the scenario's budgets, alarms, held messages. */
@@ -162,6 +169,10 @@ export interface BrokerView {
 
 export interface ConsumerView {
   active: boolean;
+  /** Cluster: node the client is connected to, or null while disconnected. */
+  node: string | null;
+  /** Wants to consume but cannot reach its queue (leader on the other side, no quorum). */
+  waiting: boolean;
   /** Stream deliveries the client dropped because they did not match its filter. */
   filteredOut: number;
   delivered: number;
@@ -189,6 +200,8 @@ export interface SimState {
   hasPendingWork: boolean;
   broker: BrokerView;
   links: Record<string, LinkView>;
+  /** Null without a simulated cluster. */
+  cluster: ClusterView | null;
 }
 
 export interface SimDrain {
@@ -224,7 +237,10 @@ interface ConsumerRt {
   buffer: Delivery[];
   current: Delivery | null;
   timer: ScheduledEvent | null;
-  view: Omit<ConsumerView, "unacked" | "buffered" | "busy" | "active" | "subscription" | "subscriptionReady">;
+  view: Omit<ConsumerView, "unacked" | "buffered" | "busy" | "active" | "subscription" | "subscriptionReady" | "node" | "waiting">;
+  /** The user (or the scenario) wants it to consume; the cluster may still keep it waiting. */
+  wanted: boolean;
+  waiting: boolean;
   /** Streams: the consumer reads with a client-side filter. */
   stream: boolean;
   /** MQTT subscription queue, or null. */
@@ -244,12 +260,46 @@ interface LinkRt {
   done: boolean;
 }
 
+export interface ClusterNodeView {
+  id: string;
+  name: string;
+  az: string | null;
+  state: NodeState;
+  /** Partition group index (0 when the network is whole). */
+  group: number;
+  clients: number;
+  leaders: number;
+}
+
+export interface ReplicaView {
+  queue: string;
+  /** Scenario queue id (super stream partitions map to their super stream). */
+  queueId: string | null;
+  kind: ReplicaKind;
+  members: Array<{ node: string; role: MemberRole }>;
+  leader: string | null;
+  term: number;
+  available: boolean;
+  electing: boolean;
+}
+
+export interface ClusterView {
+  nodes: ClusterNodeView[];
+  partitioned: boolean;
+  replicas: ReplicaView[];
+  handling: string | null;
+  metadataStore: "mnesia" | "khepri";
+}
+
 export interface LinkView {
   transferred: number;
   inFlight: number;
   running: boolean;
   done: boolean;
 }
+
+/** Time a client waits before it reconnects after losing its node, in ms. */
+const RECONNECT_MS = 3000;
 
 /** Feature that a client protocol needs, or null for protocols every version has. */
 function protocolFeature(p: ClientProtocol): FeatureId | null {
@@ -311,6 +361,10 @@ export class Simulation {
   private readonly producers = new Map<string, ProducerRt>();
   private readonly consumers = new Map<string, ConsumerRt>();
   private readonly links = new Map<string, LinkRt>();
+  private cluster: Cluster | null = null;
+  /** Node each client is connected to (null while disconnected). */
+  private readonly clientNode = new Map<string, string | null>();
+  private clusterTimer: ScheduledEvent | null = null;
   private readonly linkByTag = new Map<string, LinkRt>();
   /** Set while a link republishes, so the trace names the link as publisher. */
   private linkPublishing: LinkRt | null = null;
@@ -553,6 +607,7 @@ export class Simulation {
   private build(): void {
     const s = this.scenario;
     const exchangeName = new Map<string, string>();
+    this.buildCluster();
 
     // Exchanges first (alternate exchanges are referenced by name and may be declared later).
     const seenEx = new Set<string>();
@@ -601,6 +656,8 @@ export class Simulation {
       }
     }
 
+    this.placeQueues();
+
     for (const b of s.topology.bindings) {
       const source = exchangeName.get(b.source);
       const destQueue = this.queueNames.get(b.destination);
@@ -630,8 +687,9 @@ export class Simulation {
         spec, queueName, tags: [], buffer: [], current: null, timer: null,
         view: { delivered: 0, acked: 0, requeued: 0, rejected: 0, filteredOut: 0 },
         stream: !mqtt && spec.queue !== null && (this.superPartitions.has(spec.queue) || this.broker.stream(queueName ?? "") !== undefined),
-        subscription: null,
+        subscription: null, wanted: spec.active, waiting: false,
       };
+      this.clientNode.set(spec.id, this.homeNode(spec.node));
       this.consumers.set(spec.id, rt);
       if (!linked || !this.protocolOk(spec.id, spec.protocol)) { rt.queueName = null; continue; }
       if (spec.protocol === "stream" && !rt.stream) {
@@ -646,7 +704,7 @@ export class Simulation {
         rt.subscription = queueName;
         if (queueName === null) continue;
       }
-      if (spec.active) this.startConsumer(rt);
+      if (spec.active && this.cluster === null) this.startConsumer(rt);
     }
 
     for (const l of s.links) this.buildLink(l, exchangeName);
@@ -671,9 +729,10 @@ export class Simulation {
         exchange = null;
       }
       if (exchange !== null && !this.connect(spec.id)) exchange = null;
+      this.clientNode.set(spec.id, this.homeNode(spec.node));
       const rt: ProducerRt = {
         spec, exchange, sent: 0, keyIndex: 0, partitions: superSpec ? superSpec.partitions : null, hashedKey: null,
-        view: { published: 0, unroutable: 0, returned: 0, nacked: 0, stopped: exchange === null, blocked: false },
+        view: { published: 0, unroutable: 0, returned: 0, nacked: 0, stopped: exchange === null, blocked: false, node: null },
         delayedExchange: s.topology.exchanges.some((x) => x.id === spec.exchange && x.type === "x-delayed-message"),
       };
       this.producers.set(spec.id, rt);
@@ -681,6 +740,10 @@ export class Simulation {
         const first = spec.pattern === "poisson" ? this.rng.exponential(1000 / spec.rate) : 0;
         this.scheduler.at(first, () => this.fireProducer(rt));
       }
+    }
+    if (this.cluster) {
+      this.syncClients();
+      for (const ev of s.cluster.events) this.scheduler.at(ev.at, () => this.clusterAction(ev.action, ev.node));
     }
     this.afterEvent();
   }
@@ -717,6 +780,7 @@ export class Simulation {
   publishOnce(producerId: string): void {
     const p = this.producers.get(producerId);
     if (!p || p.exchange === null) return;
+    if (this.cluster && (this.clientNode.get(producerId) ?? null) === null) return;
     if (this.broker.blocked) {
       this.record("publisher-blocked", null, { producer: p.spec.name });
       return;
@@ -744,7 +808,9 @@ export class Simulation {
   setConsumerActive(consumerId: string, active: boolean): void {
     const c = this.consumers.get(consumerId);
     if (!c) return;
-    if (active && c.tags.length === 0) this.startConsumer(c);
+    c.wanted = active;
+    if (this.cluster) this.syncClients();
+    else if (active && c.tags.length === 0) this.startConsumer(c);
     else if (!active && c.tags.length > 0) this.stopConsumer(c);
     this.syncFederatedQueues();
     this.afterEvent();
@@ -785,6 +851,9 @@ export class Simulation {
   private publishFrom(p: ProducerRt): void {
     const spec = p.spec;
     if (p.exchange === null) return;
+    // Disconnected from the cluster: nothing is sent until the client reconnects.
+    const node = this.clientNode.get(spec.id) ?? null;
+    if (this.cluster && node === null) return;
     if (spec.limit !== null && p.sent >= spec.limit) {
       p.view.stopped = true;
       return;
@@ -818,6 +887,8 @@ export class Simulation {
 
     p.sent++;
     this.publishing = p;
+    const cluster = this.cluster;
+    if (cluster && node !== null) this.broker.writeGate = (q) => cluster.canWrite(q, node);
     try {
       // Only AMQP 0-9-1 has the mandatory flag; AMQP 1.0 settles unroutable messages as released.
       const out = this.broker.publish(p.exchange, key, props, { mandatory: spec.protocol === "amqp091" && spec.mandatory, bodySize: spec.bodySize });
@@ -833,8 +904,249 @@ export class Simulation {
       this.issue(spec.id, "error", "amqp", err);
     } finally {
       this.publishing = null;
+      if (cluster) this.broker.writeGate = (q) => cluster.writable(q);
     }
     if (spec.limit !== null && p.sent >= spec.limit) p.view.stopped = true;
+  }
+
+  // --------------------------------------------------------------- cluster
+
+  /**
+   * Builds the cluster model. Mnesia clusters (≤4.2) use the partition strategy; Khepri (from
+   * 3.13, the only store from 4.3) is Raft based and needs no strategy.
+   * https://www.rabbitmq.com/docs/partitions
+   */
+  private buildCluster(): void {
+    const spec = this.scenario.cluster;
+    if (spec.nodes.length === 0) return;
+    const v = this.scenario.rabbitmqVersion;
+    const khepri = !isAvailable("metadata.mnesia", v) || (spec.metadataStore === "khepri" && isAvailable("metadata.khepri", v));
+    const handling = khepri ? null
+      : spec.partitionHandling === "pause_minority" && !isAvailable("partition.pauseMinority", v) ? "ignore"
+      : spec.partitionHandling === "autoheal" && !isAvailable("partition.autoheal", v) ? "ignore"
+      : spec.partitionHandling;
+    const cluster = new Cluster(spec, handling);
+    this.cluster = cluster;
+    this.metadataStore = khepri ? "khepri" : "mnesia";
+    this.broker.writeGate = (q) => cluster.writable(q);
+    this.broker.readGate = (q) => cluster.readable(q);
+  }
+
+  private metadataStore: "mnesia" | "khepri" = "mnesia";
+
+  /** Places every declared queue: one replica set per queue (per partition for super streams). */
+  private placeQueues(): void {
+    const cluster = this.cluster;
+    if (!cluster) return;
+    const v = this.scenario.rabbitmqVersion;
+    for (const q of this.scenario.topology.queues) {
+      const names = this.superPartitions.get(q.id) ?? (this.queueNames.has(q.id) ? [this.queueNames.get(q.id) ?? ""] : []);
+      const kind: ReplicaKind = q.type === "quorum" ? "quorum"
+        : q.type === "stream" || q.type === "super-stream" ? "stream"
+        : q.mirroring !== null && isAvailable("queue.classic.mirroring", v) ? "mirrored" : "classic";
+      for (const name of names) {
+        cluster.place({
+          queue: name, kind, node: q.node, locator: isAvailable("queue.leaderLocator", v) || q.leaderLocator === "client-local" ? q.leaderLocator : "client-local",
+          replicas: q.replicas, azPlacement: q.azPlacement && isAvailable("qq.azPlacement", v), mirroring: kind === "mirrored" ? q.mirroring : null,
+        });
+      }
+    }
+  }
+
+  /** Node a client connects to first: its configured node, else the first one. */
+  private homeNode(node: string | null): string | null {
+    if (!this.cluster) return null;
+    const ids = this.cluster.nodes.map((n) => n.id);
+    return node !== null && ids.includes(node) ? node : (ids[0] ?? null);
+  }
+
+  private clientName(id: string): string {
+    return this.producers.get(id)?.spec.name ?? this.consumers.get(id)?.spec.name ?? id;
+  }
+
+  /** Operator action or scheduled failure: stop, start, isolate a node, or heal the network. */
+  clusterAction(action: ClusterAction | "grow" | "shrink" | "rebalance", node: string | null): void {
+    const cluster = this.cluster;
+    if (!cluster) return;
+    if (action === "stop" && node !== null) {
+      if (cluster.state(node) === "down") return;
+      cluster.stop(node);
+      this.loseVolatile(node);
+    } else if (action === "start" && node !== null) {
+      if (cluster.state(node) !== "down") return;
+      cluster.start(node);
+      this.rejoinMirrors(node);
+    } else if (action === "isolate" && node !== null) cluster.isolate(node);
+    else if (action === "heal") cluster.heal((n) => [...this.clientNode.values()].filter((x) => x === n).length);
+    else if (action === "grow" && node !== null) cluster.grow(node);
+    else if (action === "shrink" && node !== null) cluster.shrink(node);
+    else if (action === "rebalance") cluster.rebalance();
+    this.clusterSettle();
+  }
+
+  /**
+   * A stopped node loses what was only in its memory: transient messages of classic queues it
+   * hosts (all messages of non-durable queues). Durable queues with persistent messages come back.
+   * https://www.rabbitmq.com/docs/queues#durability
+   */
+  private loseVolatile(node: string): void {
+    const cluster = this.cluster;
+    if (!cluster) return;
+    for (const set of cluster.replicaSets()) {
+      if (set.leader !== node) continue;
+      const otherMirror = set.kind === "mirrored" && set.members.some((m) => m !== node && cluster.isUp(m));
+      if (set.kind !== "classic" && !(set.kind === "mirrored" && !otherMirror)) continue;
+      const durable = this.broker.queue(set.queue)?.def.durable ?? true;
+      this.broker.dropMessages(set.queue, (m) => !durable || m.properties.deliveryMode !== 2, "node-down");
+    }
+  }
+
+  private rejoinMirrors(node: string): void {
+    const cluster = this.cluster;
+    if (!cluster) return;
+    for (const set of cluster.replicaSets()) {
+      if (set.kind !== "mirrored") continue;
+      cluster.mirrorRejoined(set.queue, node, this.broker.upcomingMessageId, this.broker.oldestMessageId(set.queue) !== null);
+    }
+  }
+
+  /** Applies the cluster's decisions: trace, lost data, clients, deliveries, next election. */
+  private clusterSettle(): void {
+    const cluster = this.cluster;
+    if (!cluster) return;
+    if (this.clusterTimer) this.scheduler.cancel(this.clusterTimer);
+    this.clusterTimer = null;
+    const next = cluster.settle(this.scheduler.now);
+    for (const c of cluster.drain()) this.applyChange(c);
+    this.syncClients();
+    this.broker.redispatch();
+    this.syncFederatedQueues();
+    if (next !== null) {
+      this.clusterTimer = this.scheduler.at(next, () => {
+        this.clusterTimer = null;
+        this.clusterSettle();
+      });
+    }
+    this.afterEvent();
+  }
+
+  private nodeName(id: string): string {
+    return this.cluster?.nodes.find((n) => n.id === id)?.name ?? id;
+  }
+
+  private applyChange(c: ClusterChange): void {
+    switch (c.type) {
+      case "node":
+        this.record("node-state", null, { node: this.nodeName(c.node), state: c.state, cause: c.cause });
+        if (c.state === "up" && c.cause !== "operator") this.rejoinMirrors(c.node);
+        break;
+      case "partition":
+        this.record("partition", null, { groups: c.groups.map((g) => g.map((n) => this.nodeName(n)).join(" + ")).join(" | "), count: c.groups.length });
+        break;
+      case "leader-lost":
+        this.record("leader-lost", null, { queue: c.queue, node: this.nodeName(c.leader), term: c.term });
+        break;
+      case "leader-elected":
+        this.record("leader-elected", null, { queue: c.queue, node: this.nodeName(c.leader), term: c.term });
+        break;
+      case "quorum-lost":
+        this.record("quorum-lost", null, { queue: c.queue, available: c.available, needed: c.needed });
+        break;
+      case "mirror-promoted":
+        this.record("mirror-promoted", null, { queue: c.queue, node: this.nodeName(c.leader), synced: c.synced });
+        if (c.lostBefore !== null) {
+          const before = c.lostBefore;
+          this.broker.dropMessages(c.queue, (m) => m.id < before, "unsynced-mirror");
+        }
+        break;
+      case "mirror-added":
+        this.record("mirror-added", null, { queue: c.queue, node: this.nodeName(c.node), synced: c.synced });
+        break;
+      case "member-added":
+      case "member-removed":
+        this.record(c.type, null, { queue: c.queue, node: this.nodeName(c.node) });
+        break;
+      case "restart":
+        // autoheal: the losing side restarts; clients reconnect, memory-only messages are gone.
+        this.record("node-restarted", null, { node: this.nodeName(c.node) });
+        this.loseVolatile(c.node);
+        for (const [id, n] of this.clientNode) if (n === c.node) this.disconnect(id);
+        break;
+    }
+  }
+
+  /** Disconnects clients whose node is gone, and starts or parks consumers by reachability. */
+  private syncClients(): void {
+    const cluster = this.cluster;
+    if (!cluster) return;
+    for (const [id, node] of this.clientNode) {
+      if (node !== null && !cluster.isUp(node)) this.disconnect(id);
+    }
+    for (const c of this.consumers.values()) {
+      const node = this.clientNode.get(c.spec.id) ?? null;
+      if (node === null || c.queueName === null) continue;
+      const targets = (c.subscription === null && c.spec.queue !== null ? this.superPartitions.get(c.spec.queue) : undefined) ?? [c.queueName];
+      const reachable = targets.some((q) => cluster.canRead(q, node));
+      if (c.wanted && reachable && c.tags.length === 0) {
+        c.waiting = false;
+        this.startConsumer(c);
+      } else if (!reachable && c.wanted) {
+        if (c.tags.length > 0) this.stopConsumer(c);
+        if (!c.waiting) this.record("consumer-waiting", null, { consumer: c.spec.name, queue: c.queueName });
+        c.waiting = true;
+      } else if (!c.wanted && c.tags.length > 0) this.stopConsumer(c);
+    }
+  }
+
+  private disconnect(id: string): void {
+    if ((this.clientNode.get(id) ?? null) === null) return;
+    const node = this.clientNode.get(id) ?? "";
+    this.clientNode.set(id, null);
+    const c = this.consumers.get(id);
+    if (c && c.tags.length > 0) this.stopConsumer(c);
+    this.record("client-disconnected", null, { client: this.clientName(id), node: this.nodeName(node) });
+    const reconnect = this.producers.get(id)?.spec.reconnect ?? c?.spec.reconnect ?? false;
+    if (reconnect) this.scheduler.after(RECONNECT_MS, () => this.reconnect(id));
+  }
+
+  /** Automatic recovery: the client tries its own node first, then the others in order. */
+  private reconnect(id: string): void {
+    const cluster = this.cluster;
+    if (!cluster || (this.clientNode.get(id) ?? null) !== null) return;
+    const spec = this.producers.get(id)?.spec ?? this.consumers.get(id)?.spec;
+    const home = this.homeNode(spec?.node ?? null);
+    const order = [home, ...cluster.nodes.map((n) => n.id)].filter((n): n is string => n !== null);
+    const node = order.find((n) => cluster.isUp(n));
+    if (node === undefined) {
+      this.scheduler.after(RECONNECT_MS, () => this.reconnect(id));
+      return;
+    }
+    this.clientNode.set(id, node);
+    this.record("client-reconnected", null, { client: this.clientName(id), node: this.nodeName(node) });
+    this.syncClients();
+    this.afterEvent();
+  }
+
+  private clusterView(): ClusterView | null {
+    const cluster = this.cluster;
+    if (!cluster) return null;
+    const groups = cluster.groups();
+    const sets = cluster.replicaSets();
+    return {
+      nodes: cluster.nodes.map((n) => ({
+        id: n.id, name: n.name, az: n.az, state: cluster.state(n.id),
+        group: groups.findIndex((g) => g.includes(n.id)),
+        clients: [...this.clientNode.values()].filter((x) => x === n.id).length,
+        leaders: sets.filter((r) => r.leader === n.id).length,
+      })),
+      partitioned: groups.length > 1,
+      replicas: sets.map((r) => ({
+        queue: r.queue, queueId: this.queueIdByName.get(r.queue) ?? null, kind: r.kind, members: cluster.roles(r),
+        leader: r.leader, term: r.term, available: cluster.writable(r.queue), electing: r.electionAt !== null,
+      })),
+      handling: cluster.handling,
+      metadataStore: this.metadataStore,
+    };
   }
 
   // ------------------------------------------------------------- consumers
@@ -1085,6 +1397,15 @@ export class Simulation {
       case "chunk-skipped":
         this.record("chunk-skipped", null, { queue: e.queue, consumer: this.consumerName(e.consumerTag), count: e.count, offset: e.firstOffset });
         break;
+      case "queue-unavailable": {
+        const c = this.counters(e.queue);
+        if (c) c.rejectedPublish++;
+        this.record("queue-unavailable", e.messageId, { queue: e.queue });
+        break;
+      }
+      case "messages-lost":
+        this.record("messages-lost", null, { queue: e.queue, count: e.count, cause: e.cause });
+        break;
       case "publish-rejected": {
         const c = this.counters(e.queue);
         if (c) c.rejectedPublish++;
@@ -1251,7 +1572,7 @@ export class Simulation {
       };
     }
     const producers: Record<string, ProducerView> = {};
-    for (const [id, p] of this.producers) producers[id] = { ...p.view };
+    for (const [id, p] of this.producers) producers[id] = { ...p.view, node: this.clientNode.get(id) ?? null };
     const consumers: Record<string, ConsumerView> = {};
     for (const [id, c] of this.consumers) {
       consumers[id] = {
@@ -1262,6 +1583,8 @@ export class Simulation {
         busy: c.current !== null,
         subscription: c.subscription,
         subscriptionReady: c.subscription === null ? 0 : (this.broker.queue(c.subscription)?.readyCount ?? 0),
+        node: this.clientNode.get(id) ?? null,
+        waiting: c.waiting,
       };
     }
     return {
@@ -1274,6 +1597,7 @@ export class Simulation {
       hasPendingWork: this.scheduler.nextTime() !== null,
       broker: this.brokerView(),
       links: Object.fromEntries([...this.links].map(([id, l]) => [id, { transferred: l.transferred, inFlight: l.inFlight, running: l.tag !== null, done: l.done }])),
+      cluster: this.clusterView(),
     };
   }
 

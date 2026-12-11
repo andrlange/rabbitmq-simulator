@@ -589,16 +589,112 @@ export const CATALOG: CatalogEntry[] = [
 
   // ------------------------------------------------------------ cluster
   {
-    id: "quorum-failover", area: "cluster", requires: ["queue.quorum"], plannedFor: 5,
+    id: "quorum-failover", area: "cluster", requires: ["queue.quorum"],
     title: { en: "Quorum queue failover", de: "Quorum-Queue-Failover" },
-    summary: { en: "A quorum queue on three nodes; stop the leader node.", de: "Eine Quorum Queue auf drei Nodes; stoppe den Leader-Node." },
-    watch: { en: "A follower wins the election (new Raft term); publishing continues.", de: "Ein Follower gewinnt die Wahl (neuer Raft-Term); Publishing läuft weiter." },
+    summary: {
+      en: "A quorum queue on three nodes. At 6 s the leader's node stops, at 16 s it comes back.",
+      de: "Eine Quorum Queue auf drei Nodes. Bei 6 s stoppt der Node des Leaders, bei 16 s kommt er zurück.",
+    },
+    watch: {
+      en: "During the election publishes are nacked; then a follower leads with a higher term and no committed message is lost. Open the cluster view.",
+      de: "Während der Wahl werden Publishes genackt; dann führt ein Follower mit höherem Term, und keine bestätigte Nachricht geht verloren. Öffne die Cluster-Ansicht.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Quorum queue failover");
+      const [n1, n2, n3] = b.cluster(["eu-a", "eu-b", "eu-c"], { events: [{ at: 6000, action: "stop", node: "n1" }, { at: 16000, action: "start", node: "n1" }] });
+      const q = b.queue("orders", { type: "quorum", node: n1 ?? null });
+      b.producerTo("shop", q, { rate: 4, node: n2 ?? null });
+      b.consumer("billing", q, { processingMs: 150, node: n3 ?? null });
+      return b.done();
+    },
   },
   {
-    id: "network-partition", area: "cluster", requires: ["queue.quorum"], plannedFor: 5,
+    id: "network-partition", area: "cluster", requires: ["queue.quorum"],
     title: { en: "Network partition", de: "Netzwerkpartition" },
-    summary: { en: "Split a three-node cluster 2:1 and compare the minority and majority side.", de: "Teile einen Cluster mit drei Nodes 2:1 und vergleiche Minderheit und Mehrheit." },
-    watch: { en: "Only the majority keeps the quorum queue available.", de: "Nur die Mehrheit hält die Quorum Queue verfügbar." },
+    summary: {
+      en: "rabbit-1 is cut off from the other two nodes at 5 s; the network heals at 15 s. A producer on each side.",
+      de: "rabbit-1 wird bei 5 s von den anderen zwei Nodes getrennt; bei 15 s heilt das Netz. Auf jeder Seite ein Producer.",
+    },
+    watch: {
+      en: "The majority elects a new leader and keeps working; the minority's publishes fail. Up to 4.2 try pause_minority, autoheal and ignore; from 4.3 Khepri needs no strategy.",
+      de: "Die Mehrheit wählt einen neuen Leader und arbeitet weiter; die Publishes der Minderheit scheitern. Bis 4.2 pause_minority, autoheal und ignore ausprobieren; ab 4.3 braucht Khepri keine Strategie.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Network partition");
+      const [n1, n2, n3] = b.cluster(["eu-a", "eu-b", "eu-c"], {
+        partitionHandling: "ignore",
+        events: [{ at: 5000, action: "isolate", node: "n1" }, { at: 15000, action: "heal", node: null }],
+      });
+      const q = b.queue("payments", { type: "quorum", node: n1 ?? null });
+      b.producerTo("pos-minority", q, { rate: 2, node: n1 ?? null, reconnect: false });
+      b.producerTo("pos-majority", q, { rate: 2, node: n2 ?? null });
+      b.consumer("ledger", q, { processingMs: 150, node: n3 ?? null });
+      return b.done();
+    },
+  },
+  {
+    id: "classic-node-failure", area: "cluster", requires: [],
+    title: { en: "Classic queue on a failed node", de: "Classic Queue auf ausgefallenem Node" },
+    summary: {
+      en: "A classic queue lives on rabbit-1 only. Persistent and transient messages; the node stops at 6 s and returns at 14 s.",
+      de: "Eine Classic Queue liegt nur auf rabbit-1. Persistente und transiente Nachrichten; der Node stoppt bei 6 s und kommt bei 14 s zurück.",
+    },
+    watch: {
+      en: "While the node is down the queue is unavailable and the transient messages are gone; persistent ones come back with the node.",
+      de: "Solange der Node weg ist, ist die Queue nicht verfügbar und die transienten Nachrichten sind verloren; persistente kommen mit dem Node zurück.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Classic queue on a failed node");
+      const [n1, n2] = b.cluster(["eu-a", "eu-b", "eu-c"], { partitionHandling: "ignore", events: [{ at: 6000, action: "stop", node: "n1" }, { at: 14000, action: "start", node: "n1" }] });
+      const q = b.queue("reports", { node: n1 ?? null });
+      b.producerTo("persistent-app", q, { rate: 1, node: n2 ?? null });
+      b.producerTo("transient-app", q, { rate: 1, persistent: false, node: n2 ?? null });
+      b.consumer("slow-reader", q, { processingMs: 2500, prefetch: 1, node: n2 ?? null });
+      return b.done();
+    },
+  },
+  {
+    id: "classic-mirrored", area: "cluster", requires: ["queue.classic.mirroring"],
+    title: { en: "Classic mirrored queue (3.x)", de: "Classic Mirrored Queue (3.x)" },
+    summary: {
+      en: "ha-mode all with manual sync. rabbit-2 restarts and rejoins empty; later the master's node fails.",
+      de: "ha-mode all mit manuellem Sync. rabbit-2 startet neu und kommt leer zurück; später fällt der Node des Masters aus.",
+    },
+    watch: {
+      en: "rabbit-3 (synchronised) is promoted. Stop rabbit-3 too and the unsynchronised mirror takes over: the old messages are lost. Removed in 4.0.",
+      de: "rabbit-3 (synchronisiert) wird befördert. Stoppe auch rabbit-3, dann übernimmt der unsynchronisierte Mirror: Die alten Nachrichten sind verloren. In 4.0 entfernt.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Classic mirrored queue");
+      const [n1, n2, n3] = b.cluster(["eu-a", "eu-b", "eu-c"], {
+        partitionHandling: "ignore",
+        events: [{ at: 3000, action: "stop", node: "n2" }, { at: 6000, action: "start", node: "n2" }, { at: 12000, action: "stop", node: "n1" }],
+      });
+      const q = b.queue("legacy.jobs", { node: n1 ?? null, mirroring: { mode: "all", count: 2, sync: "manual" } });
+      b.producerTo("legacy-app", q, { rate: 1, limit: 10, node: n3 ?? null });
+      b.consumer("batch-worker", q, { node: n2 ?? null, active: false });
+      return b.done();
+    },
+  },
+  {
+    id: "stream-replicas", area: "cluster", requires: ["queue.stream"],
+    title: { en: "Stream with replicas", de: "Stream mit Replikaten" },
+    summary: {
+      en: "A stream on three nodes with a reader on rabbit-3. The leader's node stops at 5 s.",
+      de: "Ein Stream auf drei Nodes mit einem Leser auf rabbit-3. Der Node des Leaders stoppt bei 5 s.",
+    },
+    watch: {
+      en: "The reader keeps reading from its replica; writes pause until a new leader is elected.",
+      de: "Der Leser liest weiter von seinem Replikat; Schreiben pausiert, bis ein neuer Leader gewählt ist.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Stream with replicas");
+      const [n1, n2, n3] = b.cluster(["eu-a", "eu-b", "eu-c"], { partitionHandling: "ignore", events: [{ at: 5000, action: "stop", node: "n1" }] });
+      const st = b.queue("clicks", { type: "stream", node: n1 ?? null });
+      b.producerTo("web", st, { rate: 3, node: n2 ?? null });
+      b.consumer("analytics", st, { prefetch: 20, processingMs: 100, offset: "first", node: n3 ?? null });
+      return b.done();
+    },
   },
 ];
 

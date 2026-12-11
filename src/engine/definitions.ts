@@ -55,6 +55,11 @@ function superStreamDefinitions(s: Scenario): { queues: Obj[]; exchanges: Obj[];
  * https://www.rabbitmq.com/docs/shovel-dynamic
  * https://www.rabbitmq.com/docs/federation-reference
  */
+/** Exact-name policy pattern. */
+function escapeRegExp(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function linkDefinitions(s: Scenario): { parameters: Obj[]; policies: Obj[] } {
   const nameOf = (id: string): string | undefined => s.topology.queues.find((q) => q.id === id)?.name ?? s.topology.exchanges.find((x) => x.id === id)?.name;
   const parameters: Obj[] = [];
@@ -82,12 +87,25 @@ function linkDefinitions(s: Scenario): { parameters: Obj[]; policies: Obj[] } {
         value: { uri: "amqp://", "prefetch-count": l.prefetch, ...(queue ? { queue: src } : { exchange: src, "max-hops": l.maxHops }) },
       });
       policies.push({
-        vhost: VHOST, name: `federate-${l.name}`, pattern: `^${dst.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "apply-to": queue ? "queues" : "exchanges",
+        vhost: VHOST, name: `federate-${l.name}`, pattern: `^${escapeRegExp(dst)}$`, "apply-to": queue ? "queues" : "exchanges",
         definition: { "federation-upstream": l.name }, priority: 0,
       });
     }
   }
   return { parameters, policies };
+}
+
+/**
+ * Classic queue mirroring is configured by policy (≤3.13).
+ * https://www.rabbitmq.com/docs/3.13/ha#mirroring-arguments
+ */
+function mirrorPolicies(s: Scenario): Obj[] {
+  return s.topology.queues.flatMap((q) => {
+    if (q.type !== "classic" || q.mirroring === null || q.name === "") return [];
+    const definition: Obj = { "ha-mode": q.mirroring.mode, "ha-sync-mode": q.mirroring.sync };
+    if (q.mirroring.mode === "exactly") definition["ha-params"] = q.mirroring.count;
+    return [{ vhost: VHOST, name: `ha-${q.name}`, pattern: `^${escapeRegExp(q.name)}$`, "apply-to": "queues", priority: 0, definition }];
+  });
 }
 
 export function toDefinitions(s: Scenario): Record<string, unknown> {
@@ -105,7 +123,7 @@ export function toDefinitions(s: Scenario): Record<string, unknown> {
     topic_permissions: [],
     parameters: links.parameters,
     global_parameters: [],
-    policies: links.policies,
+    policies: [...links.policies, ...mirrorPolicies(s)],
     queues: [
       ...s.topology.queues.filter((q) => q.name !== "" && q.type !== "super-stream").map((q) => ({
         name: q.name, vhost: VHOST, durable: q.durable, auto_delete: false, arguments: queueArguments(s, q),
@@ -269,6 +287,7 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
     if (a["x-queue-type"] === "stream") {
       const q: QueueSpec = { ...defaultQueue(id("q"), name), type: "stream" };
       streamFields(q, a);
+      placementFields(q, a);
       q.extraArguments = a;
       s.topology.queues.push(q);
       qId.set(name, q.id);
@@ -303,6 +322,7 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
       }
       q.consumerTimeout = intArg(a, "x-consumer-timeout");
     }
+    placementFields(q, a);
     q.extraArguments = a;
     s.topology.queues.push(q);
     qId.set(name, q.id);
@@ -318,8 +338,31 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
   }
 
   importLinks(input, vhost, s, exId, qId);
+  importMirroring(input, vhost, s);
   s.layout = autoLayout(s);
   return { scenario: s, vhost, skipped };
+}
+
+function placementFields(q: QueueSpec, a: Arguments): void {
+  const loc = a["x-queue-leader-locator"];
+  if (loc === "balanced" || loc === "client-local") { q.leaderLocator = loc; delete a["x-queue-leader-locator"]; }
+  if (q.type !== "quorum" && q.type !== "stream") return;
+  const size = intArg(a, q.type === "stream" ? "x-initial-cluster-size" : "x-quorum-initial-group-size");
+  if (size !== null && size > 0) q.replicas = size;
+}
+
+/** ha-* policies with an exact-name pattern become the queue's mirroring settings. */
+function importMirroring(input: Obj, vhost: string, s: Scenario): void {
+  for (const pol of objs(input["policies"]).filter((p) => str(p, "vhost") === vhost)) {
+    const def = isObj(pol["definition"]) ? pol["definition"] : {};
+    const mode = def["ha-mode"];
+    const m = /^\^(.+)\$$/.exec(str(pol, "pattern"));
+    if ((mode !== "all" && mode !== "exactly") || !m?.[1]) continue;
+    const name = m[1].replace(/\\(.)/g, "$1");
+    const q = s.topology.queues.find((x) => x.name === name && x.type === "classic");
+    if (!q) continue;
+    q.mirroring = { mode, count: posInt(def["ha-params"], 2), sync: def["ha-sync-mode"] === "automatic" ? "automatic" : "manual" };
+  }
 }
 
 const posInt = (v: unknown, d: number): number => (typeof v === "number" && Number.isInteger(v) && v > 0 ? v : d);

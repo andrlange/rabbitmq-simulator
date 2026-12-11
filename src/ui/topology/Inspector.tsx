@@ -29,6 +29,7 @@ import {
   isSuperStream,
 } from "../../engine/scenario";
 import { type MessageView, type StreamView, formatHeaderValue } from "../../engine/simulation";
+import { ClientConnection, QueuePlacement } from "../cluster/Placement";
 import { InfoTip } from "../InfoTip";
 import { simSend, useSim } from "../simStore";
 import { addLink, align, canConnect, connect, linkKindsFor, removeEdge, removeNode, renameQueue, select, update, useEditor } from "./editor";
@@ -515,6 +516,7 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
           <ul className="mono kv">{extra.map(([k, a]) => <li key={k}>{k}={formatHeaderValue(a)}</li>)}</ul>
         </Section>
       )}
+      <QueuePlacement q={q} s={s} />
       <LinksSection id={q.id} s={s} />
     </>
   );
@@ -716,6 +718,7 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
           hint={filterGate ?? t("insp.filterValuesHint")} onCommit={(v) => set((e) => { e.filterValues = v.filter((x) => x !== ""); })}
         />
       </Section>
+      <ClientConnection client={p} kind="producer" s={s} />
     </>
   );
 }
@@ -853,6 +856,7 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
           />
         </Section>
       )}
+      <ClientConnection client={c} kind="consumer" s={s} />
     </>
   );
 }

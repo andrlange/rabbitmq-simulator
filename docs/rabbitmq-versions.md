@@ -226,6 +226,28 @@ hints next to the options.
   stops a message that already crossed that many links. A federated queue fetches only while it has
   active consumers.
 
+### Cluster (M5)
+- The cluster is a model: nodes are up, stopped or paused; a partition is a set of node groups. An
+  election takes 1.5 s of simulated time (Raft and the stream coordinator alike); a client reconnects
+  after 3 s, first to its own node. Real timings depend on heartbeats and client libraries.
+- Quorum queues and streams need a majority of their members on the leader's side. A new leader is the
+  first reachable member in member order, with term + 1. Streams keep serving readers from any
+  reachable replica while writes wait for a leader. Committed messages are never lost; publishes during
+  an election or without quorum are refused (confirm nack).
+- Classic queues live on one node. When it stops, the queue is unavailable; transient messages and
+  non-durable queues lose their messages, persistent messages in durable queues come back.
+- Classic mirrored queues (≤3.13): members are ordered by age; when the master fails, the oldest running
+  mirror is promoted (`ha-promote-on-failure: always`). A mirror that rejoins with `ha-sync-mode: manual`
+  is unsynchronised until the older messages are consumed; promoting it drops them. Mirroring is
+  removed in 4.0: the queue then behaves like a plain classic queue.
+- Partition handling (Mnesia, ≤4.2): `pause_minority` pauses nodes that see half the cluster or less;
+  `autoheal` restarts the nodes outside the partition with the most client connections when the network
+  heals. With Khepri (forced from 4.3) the strategy is ignored: Raft keeps the majority working.
+- Default member counts: quorum queues min(3, nodes) (`x-quorum-initial-group-size`), streams all nodes
+  (`x-initial-cluster-size`) (verify the stream default per version). `balanced` leader placement picks the
+  node with the fewest leaders. AZ placement (4.4) spreads members over zones first; the exact
+  configuration mechanism of 4.4 is not modelled (verify).
+
 ## Sources
 - https://www.rabbitmq.com/release-information
 - https://www.rabbitmq.com/blog/2026/10/20/rabbitmq-4.4-release
