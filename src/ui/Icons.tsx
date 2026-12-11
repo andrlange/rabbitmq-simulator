@@ -32,6 +32,15 @@ export function IconCluster() {
   );
 }
 
+export function IconLearn() {
+  return (
+    <svg {...common}>
+      <path d="M12 6.5C10 5 7 4.5 3 5v13c4-.5 7 0 9 1.5 2-1.5 5-2 9-1.5V5c-4-.5-7 0-9 1.5z" />
+      <path d="M12 6.5v13" />
+    </svg>
+  );
+}
+
 export function IconVersions() {
   return (
     <svg {...common}>

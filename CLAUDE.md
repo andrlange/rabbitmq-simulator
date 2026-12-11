@@ -113,6 +113,7 @@ src/
     (later) cluster/, protocol/, worker.ts
   data/
     releases.ts      # "what's new" content per version (EN required, other locales optional)
+    learn/           # learning path: types, diagrams, one content file per language
   i18n/              # index.ts + locales/{en,de,es,it,fr,nl}.json
   ui/                # App shell, TopBar, NavRail, views/, prefs (zustand, persisted)
   styles/            # tokens.css (light/dark/contrast), app.css
@@ -229,6 +230,10 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - Export as `rabbitmqadmin` / `rabbitmqctl` commands and policy JSON.
 - Linter hints, e.g. "queue without consumers and without TTL grows forever",
   "topic binding reaches no queue", "global QoS is deprecated".
+- [x] **Learning path** (`#/learn`): chapters in `src/data/learn/<lang>.ts` (identical structure in all six
+  languages, enforced by a test), diagrams in `src/data/learn/diagrams.ts` (layers, capsule animation,
+  text version), quizzes, demo links, progress in localStorage, presentation mode (`#/learn/<chapter>/slides/<n>`).
+  New chapters: write EN first, then translate; technical terms stay English.
 - Training mode: tasks with goal conditions, checked automatically.
 - Undo/redo, multi-select, auto layout, command palette (Ctrl/⌘+K), shortcut overview.
 - Time travel: snapshots, jump to an event, replay with the same seed.

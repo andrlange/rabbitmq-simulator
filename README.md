@@ -15,7 +15,8 @@ There is no backend. You can open it as a single HTML file or run it as a contai
 Early development. What works today:
 
 - **Topology editor**: build producer → exchange → queue → consumer chains on a canvas
-  (drag and drop, or keyboard) or in an equivalent list view; an inspector for every
+  (drag and drop, or keyboard) or in an equivalent list view, where bindings and every
+  other connection can be created without the canvas; an inspector for every
   node, binding and message; undo/redo; automatic layout.
 - **Live simulation** in a Web Worker: producers with constant, random (Poisson) or burst
   rates, consumers with prefetch, processing time and failure rate. Messages travel as
@@ -28,6 +29,11 @@ Early development. What works today:
   active consumer, poison messages, classic vs. quorum, quorum priorities, delayed retry)
   and 4 streaming scenarios (replay, retention, super stream, filtering).
 - **Info buttons**: every component and option has an (i) button with a short explanation.
+- **Learning path**: nine chapters from the first message to clusters (exchanges, delivery,
+  reliability, quorum queues, streams, super streams, clusters, glossary) in all six languages,
+  with diagrams that can be layered and animated (each with a text version), short quizzes,
+  "open in the simulator" links to the demos, progress kept in the browser, and a
+  presentation mode that turns every chapter into slides with speaker notes.
 - **Scenarios**: autosave in the browser (IndexedDB), named saves, import/export as JSON,
   import/export of RabbitMQ `definitions.json`, and share links that carry the whole
   scenario in the URL fragment (nothing is sent to a server).

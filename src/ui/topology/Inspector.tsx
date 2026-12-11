@@ -23,7 +23,7 @@ import {
 import { type MessageView, type StreamView, formatHeaderValue } from "../../engine/simulation";
 import { InfoTip } from "../InfoTip";
 import { simSend, useSim } from "../simStore";
-import { align, removeEdge, removeNode, renameQueue, select, update, useEditor } from "./editor";
+import { align, canConnect, connect, removeEdge, removeNode, renameQueue, select, update, useEditor } from "./editor";
 import { CheckField, KeyValueField, LinesField, NumberField, type Option, SelectField, TextField } from "./fields";
 import { useFormat } from "./format";
 import { gateReason } from "./gate";
@@ -148,9 +148,28 @@ function ExchangeInspector({ x, s }: { x: ExchangeSpec; s: Scenario }) {
             ))}
           </ul>
         )}
+        <AddBinding x={x} s={s} />
         <p className="field-hint">{t("insp.bindingHowTo")}</p>
       </Section>
     </>
+  );
+}
+
+/** Keyboard and list-view path for creating a binding: the canvas drag is not the only way. */
+function AddBinding({ x, s }: { x: ExchangeSpec; s: Scenario }) {
+  const { t } = useTranslation();
+  const targets = [
+    ...s.topology.queues.map((q) => ({ value: q.id, label: q.name || q.id })),
+    ...s.topology.exchanges.filter((e) => e.id !== x.id).map((e) => ({ value: e.id, label: e.name || e.id })),
+  ].filter((o) => canConnect(s, x.id, o.value));
+  const [target, setTarget] = useState<string>("");
+  const chosen = targets.some((o) => o.value === target) ? target : (targets[0]?.value ?? "");
+  if (targets.length === 0) return null;
+  return (
+    <div className="add-binding">
+      <SelectField label={t("insp.bindTo")} value={chosen} options={targets} onChange={setTarget} />
+      <button type="button" className="ctl" onClick={() => { if (chosen !== "") connect(x.id, chosen); }}>{t("insp.addBinding")}</button>
+    </div>
   );
 }
 

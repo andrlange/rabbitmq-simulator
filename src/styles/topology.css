@@ -118,10 +118,11 @@
 .tube-label.sel { border-color: var(--primary); }
 
 /* inspector */
-.inspector { grid-area: insp; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+/* contain: size keeps a tall inspector from growing the grid rows; its body scrolls instead. */
+.inspector { grid-area: insp; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; contain: size; }
 .insp-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 0.875rem; border-bottom: 1px solid var(--line); }
 .insp-head h2 { font-size: 1rem; overflow-wrap: anywhere; flex: 1; }
-.insp-body { overflow: auto; padding: 0.75rem 0.875rem 2rem; display: grid; gap: 0.75rem; align-content: start; }
+.insp-body { position: relative; overflow: auto; padding: 0.75rem 0.875rem 2rem; display: grid; gap: 0.75rem; align-content: start; }
 .insp-sec { display: grid; gap: 0.625rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--line); }
 .insp-sec h3 { font-size: 0.875rem; color: var(--ink-2); font-weight: 600; }
 .insp-sec h4, .insp-body h4 { font-size: 0.8125rem; margin: 0.25rem 0 0; color: var(--ink-2); font-weight: 600; }
@@ -152,6 +153,8 @@ textarea.inp { resize: vertical; line-height: 1.4; }
 pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-ctl); font-family: var(--mono); font-size: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
 .msg-list, .insp-links, .kv { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; max-height: 14rem; overflow: auto; }
 .insp-links li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+.add-binding { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; margin-top: 0.75rem; }
+.add-binding .field { flex: 1 1 10rem; margin: 0; }
 .insp-problems { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.375rem; }
 .insp-problems li, .problem-list li { padding: 0.375rem 0.5rem; border-left: 3px solid var(--ink-2); background: var(--raised); font-size: 0.875rem; }
 .insp-problems li.error, .problem-list li.error { border-color: var(--danger); background: var(--danger-soft); }
@@ -180,7 +183,7 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
 .problem-list .lvl { font-size: 0.75rem; color: var(--ink-2); margin-right: 0.5rem; }
 
 /* tables (list view, metrics) */
-.listview { flex: 1; overflow: auto; padding: 1rem 1.25rem 3rem; }
+.listview { flex: 1; overflow: auto; padding: 1rem 1.25rem 3rem; position: relative; }
 .listview h2 { font-size: 1rem; margin: 1.25rem 0 0.5rem; }
 .list-add .palette-list { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .list-add .palette-list h2 { width: 100%; margin: 0; }
@@ -241,7 +244,7 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
   .topo:has(.bpanel.closed) .simbar { bottom: 4rem; }
   .stagebar .spacer { display: none; }
   .react-flow__panel.react-flow__controls { top: 0; bottom: auto; }
-  .inspector { top: auto; left: 0; width: auto; bottom: 3.75rem; max-height: 62dvh; border-left: 0; border-top: 1px solid var(--line-strong); box-shadow: none; }
+  .inspector { contain: none; top: auto; left: 0; width: auto; bottom: 3.75rem; max-height: 62dvh; border-left: 0; border-top: 1px solid var(--line-strong); box-shadow: none; }
   .ctl, .seg button { min-height: 2.75rem; }
   .ctl.icon { width: 2.75rem; }
   .cat-entry { grid-template-columns: 1fr; }

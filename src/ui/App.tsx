@@ -9,6 +9,7 @@ import { startSession } from "./topology/session";
 import { TopologyView } from "./topology/TopologyView";
 import { SimplePlaceholder } from "./views/Placeholder";
 import { VersionsView } from "./views/VersionsView";
+import { LearnView } from "./learn/LearnView";
 
 export function App() {
   const { t, i18n } = useTranslation();
@@ -39,6 +40,7 @@ export function App() {
             {route === "topology" && <TopologyView />}
             {route === "streams" && <SimplePlaceholder titleKey="streams.title" bodyKey="streams.empty" />}
             {route === "cluster" && <SimplePlaceholder titleKey="cluster.title" bodyKey="cluster.empty" />}
+            {route === "learn" && <LearnView />}
             {route === "versions" && <VersionsView />}
           </main>
         </div>
