@@ -298,6 +298,13 @@ hints next to the options.
   mirror is promoted (`ha-promote-on-failure: always`). A mirror that rejoins with `ha-sync-mode: manual`
   is unsynchronised until the older messages are consumed; promoting it drops them. Mirroring is
   removed in 4.0: the queue then behaves like a plain classic queue.
+- Several clusters side by side: each further cluster is a separate broker with its own nodes, names and
+  message ids; bindings cannot cross clusters. Shovels run in the source cluster, exchange and queue
+  federation are configured on the downstream cluster (the upstream queue lives in the upstream cluster
+  and names the downstream side). A WAN outage stops every link of the cut-off cluster; the source keeps
+  the messages and the link catches up when the WAN returns. Simplification (shown in the UI): all
+  clusters share the scenario's version, broker settings and policies. `definitions.json` is exported
+  per cluster, with `amqp://<cluster>` URIs for links to other clusters.
 - Partition handling (Mnesia, ≤4.2): `pause_minority` pauses nodes that see half the cluster or less;
   `autoheal` restarts the nodes outside the partition with the most client connections when the network
   heals. With Khepri (forced from 4.3) the strategy is ignored: Raft keeps the majority working.

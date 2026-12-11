@@ -3,7 +3,7 @@
  * right, everything else ranked by the longest path through the message flow.
  * Back edges (dead-letter loops, retry cycles) are ignored for ranking.
  */
-import { DEFAULT_EXCHANGE_ID, type NodeKind, type Point, type Scenario, nodeKind, isMqtt } from "./scenario";
+import { DEFAULT_EXCHANGE_ID, type NodeKind, type Point, type Scenario, nodeKind, isMqtt, scenarioForSite } from "./scenario";
 
 export const LAYOUT = { colGap: 300, rowGap: 130, gap: 36, x0: 40, y0: 40 } as const;
 
@@ -13,12 +13,13 @@ const NODE_HEIGHT: Record<NodeKind, number> = { producer: 150, exchange: 100, qu
 /** Directed message-flow edges between node ids (deduplicated). */
 export function flowEdges(s: Scenario): Array<[string, string]> {
   const out: Array<[string, string]> = [];
-  const queueByName = new Map(s.topology.queues.map((q) => [q.name, q.id]));
+  // The default exchange routes by queue name within one cluster.
+  const queueByName = (site: string | null, name: string): string | undefined => s.topology.queues.find((q) => q.site === site && q.name === name)?.id;
   for (const p of s.clients.producers) {
     if (p.exchange === null) continue;
     if (p.exchange === DEFAULT_EXCHANGE_ID) {
       for (const k of new Set(p.routingKeys)) {
-        const q = queueByName.get(k);
+        const q = queueByName(p.site, k);
         if (q !== undefined) out.push([p.id, q]);
       }
     } else out.push([p.id, p.exchange]);
@@ -29,7 +30,7 @@ export function flowEdges(s: Scenario): Array<[string, string]> {
     if (q.deadLetterExchange === null) continue;
     if (q.deadLetterExchange !== DEFAULT_EXCHANGE_ID) out.push([q.id, q.deadLetterExchange]);
     else if (q.deadLetterRoutingKey !== null) {
-      const t = queueByName.get(q.deadLetterRoutingKey);
+      const t = queueByName(q.site, q.deadLetterRoutingKey);
       if (t !== undefined) out.push([q.id, t]);
     }
   }
@@ -47,7 +48,38 @@ export function flowEdges(s: Scenario): Array<[string, string]> {
   });
 }
 
+/** Vertical room between the bands of two clusters (frame padding and label). */
+const SITE_GAP = 120;
+
+/**
+ * Lays out every cluster on its own and stacks the clusters as bands, main cluster on top;
+ * links between clusters run between the bands.
+ */
 export function autoLayout(s: Scenario): Record<string, Point> {
+  if (s.sites.length === 0) return layoutOne(s);
+  const out: Record<string, Point> = {};
+  let top = LAYOUT.y0;
+  for (const site of [null, ...s.sites.map((x) => x.id)]) {
+    const part = scenarioForSite(s, site);
+    const pos = layoutOne(part);
+    const entries = Object.entries(pos);
+    if (entries.length === 0) continue;
+    const minY = Math.min(...entries.map(([, p]) => p.y));
+    const maxY = Math.max(...entries.map(([id, p]) => p.y + NODE_HEIGHT[nodeKind(part, id) ?? "queue"]));
+    // A band fed by links from bands above starts one column right of the link sources.
+    let dx = 0;
+    for (const l of s.links) {
+      const src = out[l.source];
+      const dst = pos[l.destination];
+      if (src && dst) dx = Math.max(dx, src.x + LAYOUT.colGap - dst.x);
+    }
+    for (const [id, p] of entries) out[id] = { x: p.x + dx, y: p.y - minY + top };
+    top += maxY - minY + SITE_GAP;
+  }
+  return out;
+}
+
+function layoutOne(s: Scenario): Record<string, Point> {
   const nodes = [
     ...s.clients.producers.map((x) => x.id),
     ...s.topology.exchanges.map((x) => x.id),

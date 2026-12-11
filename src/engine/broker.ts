@@ -228,6 +228,8 @@ export interface BrokerOptions {
   interceptors?: Interceptors;
   /** Node name, e.g. for x-routed-by. */
   nodeName?: string;
+  /** First message id (several brokers in one simulation keep their ids apart). */
+  firstMessageId?: number;
 }
 
 /** Name of the event exchange plugin's topic exchange. */
@@ -345,6 +347,7 @@ export class Broker {
     this.limits = opts.limits ?? {};
     this.interceptors = isAvailable("broker.interceptors", opts.version) ? (opts.interceptors ?? {}) : {};
     this.nodeName = opts.nodeName ?? "rabbit@node1";
+    this.nextMessageId = opts.firstMessageId ?? 1;
     this.eventExchange = opts.eventExchange === true && isAvailable("plugin.eventExchange", opts.version);
     for (const [name, type] of PREDECLARED) {
       this.exchanges.set(name, { name, type, durable: true, autoDelete: false, internal: false, arguments: {} });

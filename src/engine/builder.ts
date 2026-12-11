@@ -16,7 +16,8 @@ import {
   defaultLink,
   defaultProducer,
   defaultQueue,
-  emptyScenario, type ClusterSpec } from "./scenario";
+  defaultCluster,
+  emptyScenario, type ClusterSpec, type WanAction } from "./scenario";
 import type { Version } from "./version";
 
 const PREFIX = { exchange: "x", queue: "q", binding: "b", producer: "p", consumer: "c", link: "l" } as const;
@@ -70,7 +71,7 @@ export class ScenarioBuilder {
   /** Producer that publishes through the default exchange straight to a queue. */
   producerTo(name: string, queueId: string, opts: Partial<Omit<ProducerSpec, "id" | "name" | "exchange">> = {}): string {
     const q = this.s.topology.queues.find((x) => x.id === queueId);
-    return this.producer(name, DEFAULT_EXCHANGE_ID, { routingKeys: [q?.name ?? ""], ...opts });
+    return this.producer(name, DEFAULT_EXCHANGE_ID, { routingKeys: [q?.name ?? ""], site: q?.site ?? null, ...opts });
   }
 
   consumer(name: string, queue: string | null, opts: Partial<Omit<ConsumerSpec, "id" | "name" | "queue">> = {}): string {
@@ -86,6 +87,19 @@ export class ScenarioBuilder {
       nodes: azs.map((az, i) => ({ id: `n${i + 1}`, name: `rabbit-${i + 1}`, az })),
     };
     return this.s.cluster.nodes.map((n) => n.id);
+  }
+
+  /** Adds a further cluster with nodes (one per AZ entry; none for a single broker); returns its id. */
+  site(name: string, azs: Array<string | null> = []): string {
+    const id = `site${this.s.sites.length + 1}`;
+    const prefix = name.replace(/[^a-z0-9-]/gi, "").toLowerCase() || id;
+    this.s.sites.push({ id, name, cluster: { ...defaultCluster(), nodes: azs.map((az, i) => ({ id: `${id}-n${i + 1}`, name: `${prefix}-${i + 1}`, az })) } });
+    return id;
+  }
+
+  /** Cuts or restores the WAN of a cluster at a fixed time. */
+  wan(at: number, action: WanAction, site: string | null): void {
+    this.s.wanEvents.push({ at, action, site });
   }
 
   link(kind: LinkKind, source: string, destination: string, opts: Partial<Omit<LinkSpec, "id" | "kind" | "source" | "destination">> = {}): string {

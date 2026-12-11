@@ -2,7 +2,7 @@
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import { useTranslation } from "react-i18next";
 import type { ExchangeType } from "../../engine/model";
-import type { NodeKind, QueueSpec } from "../../engine/scenario";
+import { type NodeKind, type QueueSpec, siteOf } from "../../engine/scenario";
 import type { StreamView } from "../../engine/simulation";
 import { simSend, useSim } from "../simStore";
 import { useEditor } from "./editor";
@@ -163,7 +163,8 @@ function StreamNode({ id, q, selected }: { id: string; q: QueueSpec; selected: b
 function QueuePlace({ id }: { id: string }) {
   const { t } = useTranslation();
   // Select the stable snapshot object; a filtered array would be new on every call.
-  const cluster = useSim((s) => s.snap?.cluster ?? null);
+  const site = useEditor((s) => siteOf(s.scenario, id));
+  const cluster = useSim((s) => (site === null ? s.snap?.cluster : s.snap?.sites[site]?.cluster) ?? null);
   const sets = cluster?.replicas.filter((r) => r.queueId === id) ?? [];
   const nodes = cluster?.nodes;
   const r = sets[0];
@@ -181,8 +182,9 @@ function QueuePlace({ id }: { id: string }) {
 function ClientPlace({ id, kind }: { id: string; kind: "producer" | "consumer" }) {
   const { t } = useTranslation();
   const node = useSim((s) => (kind === "producer" ? s.snap?.producers[id]?.node : s.snap?.consumers[id]?.node));
-  const name = useSim((s) => s.snap?.cluster?.nodes.find((n) => n.id === node)?.name);
-  const cluster = useSim((s) => (s.snap?.cluster ?? null) !== null);
+  const site = useEditor((s) => siteOf(s.scenario, id));
+  const name = useSim((s) => (site === null ? s.snap?.cluster : s.snap?.sites[site]?.cluster)?.nodes.find((n) => n.id === node)?.name);
+  const cluster = useSim((s) => ((site === null ? s.snap?.cluster : s.snap?.sites[site]?.cluster) ?? null) !== null);
   if (!cluster) return null;
   return <span className={`node-place${node === null ? " bad" : ""}`}>{node === null || name === undefined ? t("cluster.badge.offline") : t("cluster.badge.via", { node: name })}</span>;
 }

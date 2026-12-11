@@ -22,9 +22,12 @@ import {
   type ProducerSpec,
   type QueueSpec,
   type Scenario,
+  type BindingSpec,
   effectiveExchangeArguments,
   effectiveQueueArguments,
   isMqtt,
+  scenarioForSite,
+  siteOf,
 } from "./scenario";
 import { matchingPolicy } from "./policies";
 import type { FeatureId } from "./features";
@@ -68,7 +71,8 @@ export type TraceType =
   | "member-added" | "member-removed" | "node-restarted" | "messages-lost" | "queue-unavailable"
   | "client-disconnected" | "client-reconnected" | "consumer-waiting" | "rpc-reply" | "rpc-received"
   | "queue-deleted" | "queue-redeclared" | "tx-committed" | "tx-rolled-back"
-  | "deferred" | "deferral-claimed" | "deferral-expired" | "history-replayed";
+  | "deferred" | "deferral-claimed" | "deferral-expired" | "history-replayed"
+  | "wan-disconnected" | "wan-connected" | "link-disconnected" | "link-connected";
 
 export interface TraceEvent {
   seq: number;
@@ -76,6 +80,8 @@ export interface TraceEvent {
   type: TraceType;
   messageId: number | null;
   params: Record<string, string | number | boolean>;
+  /** Cluster the event happened in (a site id); absent for the main cluster. */
+  site?: string;
 }
 
 export interface Pulse {
@@ -221,6 +227,15 @@ export interface SimState {
   links: Record<string, LinkView>;
   /** Null without a simulated cluster. */
   cluster: ClusterView | null;
+  /** Further clusters by site id. */
+  sites: Record<string, SiteView>;
+  /** Clusters cut off by a WAN outage (site ids; "" is the main cluster). */
+  disconnected: string[];
+}
+
+export interface SiteView {
+  broker: BrokerView;
+  cluster: ClusterView | null;
 }
 
 export interface SimDrain {
@@ -284,6 +299,37 @@ interface LinkRt {
   transferred: number;
   inFlight: number;
   done: boolean;
+  /** Destination in another cluster, or null. */
+  remote: RemoteTarget | null;
+}
+
+/** Where a link in one cluster delivers into another cluster. */
+export interface RemoteTarget {
+  /** Destination exchange name ("" = default exchange) and fixed routing key or null. */
+  exchange: string;
+  routingKey: string | null;
+  /** Exchange federation: bindings of the downstream exchange. */
+  bindings: BindingSpec[];
+  /** Name of the destination cluster (federation x-received-from uri). */
+  cluster: string;
+  publish: (exchange: string, routingKey: string, properties: MessageProperties, bodySize: number) => void;
+  /** Queue federation: the downstream queue has consumers. */
+  wanted: () => boolean;
+  /** The WAN between both clusters is up. */
+  reachable: () => boolean;
+}
+
+/** How a cluster simulation sits in a simulation of several clusters. */
+export interface SiteContext {
+  scheduler: Scheduler;
+  /** Trace sequence shared by all clusters. */
+  counter: { seq: number };
+  siteId: string | null;
+  firstMessageId: number;
+  /** Resolves link destinations in other clusters; null when this is the only cluster. */
+  remote: ((spec: LinkSpec) => RemoteTarget | null) | null;
+  /** Called when consumers change, so other clusters can start or stop queue federation. */
+  consumersChanged: () => void;
 }
 
 export interface ClusterNodeView {
@@ -372,9 +418,16 @@ function describeError(e: unknown): { reply: number; detail: string } {
 
 // ---------------------------------------------------------------- simulation
 
-export class Simulation {
-  readonly scheduler = new Scheduler();
+/** One cluster (or single broker) of a scenario. */
+export class ClusterSimulation {
+  readonly scheduler: Scheduler;
   readonly broker: Broker;
+  private readonly ctx: SiteContext;
+  private readonly exchangeNames = new Map<string, string>();
+  /** Links whose destination is in another cluster; connected once every cluster exists. */
+  private readonly pendingRemote: LinkSpec[] = [];
+  /** Link of another cluster publishing into this one (trace attribution). */
+  private remotePublisher: { id: string; name: string } | null = null;
   readonly issues: SimIssue[] = [];
   private readonly rng: Rng;
   private readonly scenario: Scenario;
@@ -406,18 +459,20 @@ export class Simulation {
   private pulses: Pulse[] = [];
   /** Last pulse stage per message (bounded; oldest entries go first). */
   private readonly stageOf = new Map<number, number>();
-  private seq = 0;
   private publishing: ProducerRt | null = null;
   /** RPC server currently publishing a reply (trace attribution). */
   private replying: ConsumerRt | null = null;
   private expiryEvent: ScheduledEvent | null = null;
   private expiryAt = Infinity;
 
-  constructor(scenario: Scenario) {
+  constructor(scenario: Scenario, ctx?: SiteContext) {
     this.scenario = scenario;
+    this.ctx = ctx ?? { scheduler: new Scheduler(), counter: { seq: 0 }, siteId: null, firstMessageId: 1, remote: null, consumersChanged: () => {} };
+    this.scheduler = this.ctx.scheduler;
     this.rng = new Rng(scenario.seed);
     const b = scenario.broker;
     this.broker = new Broker({
+      firstMessageId: this.ctx.firstMessageId,
       version: scenario.rabbitmqVersion, clock: () => this.scheduler.now, rng: this.rng,
       limits: { maxMessageSize: b.maxMessageSize, maxQueues: b.maxQueues, memoryLimit: b.memoryLimit, diskLimit: b.diskLimit },
       eventExchange: b.eventExchange, interceptors: b.interceptors,
@@ -518,22 +573,33 @@ export class Simulation {
    * the upstream exchange with the binding keys of the downstream exchange, like the plugin does.
    * https://www.rabbitmq.com/docs/federated-exchanges#details
    */
-  private buildLink(spec: LinkSpec, exchangeNames: ReadonlyMap<string, string>): void {
+  private buildLink(spec: LinkSpec, exchangeNames: ReadonlyMap<string, string>, remote?: RemoteTarget | null): void {
     const v = this.scenario.rabbitmqVersion;
     const feature = spec.kind === "shovel" ? "plugin.shovel" : "plugin.federation";
     if (!isAvailable(feature, v)) {
       this.issue(spec.id, "error", "link.unavailable");
       return;
     }
-    const rt: LinkRt = { spec, queue: null, exchange: "", routingKey: spec.routingKey, tag: null, transferred: 0, inFlight: 0, done: false };
+    const local = exchangeNames.has(spec.destination) || this.queueNames.has(spec.destination);
+    if (!local && this.ctx.remote !== null && remote === undefined) {
+      this.pendingRemote.push(spec);
+      return;
+    }
+    const rt: LinkRt = { spec, queue: null, exchange: "", routingKey: spec.routingKey, tag: null, transferred: 0, inFlight: 0, done: false, remote: remote ?? null };
     this.links.set(spec.id, rt);
-    const dstExchange = exchangeNames.get(spec.destination);
-    const dstQueue = this.queueNames.get(spec.destination);
+    if (remote === null) {
+      this.issue(spec.id, "warning", "link.endpointMissing");
+      return;
+    }
+    const dstExchange = remote ? (remote.routingKey === null ? remote.exchange : undefined) : exchangeNames.get(spec.destination);
+    const dstQueue = remote ? (remote.routingKey !== null ? remote.routingKey : undefined) : this.queueNames.get(spec.destination);
     if (spec.kind === "federation-exchange") {
       const up = exchangeNames.get(spec.source);
       if (up === undefined || dstExchange === undefined) return;
-      const name = `federation: ${up} -> ${dstExchange}`;
-      const down = this.scenario.topology.bindings.filter((b) => b.source === spec.destination);
+      // The upstream queue names the downstream side, so several downstream clusters with
+      // equally named exchanges each get their own queue.
+      const name = remote ? `federation: ${up} -> ${remote.cluster === "" ? "main" : remote.cluster} ${dstExchange}` : `federation: ${up} -> ${dstExchange}`;
+      const down = remote ? remote.bindings : this.scenario.topology.bindings.filter((b) => b.source === spec.destination);
       try {
         this.broker.declareQueue({ name, durable: true, arguments: {} });
         // Bindings are copied with their arguments, so federated headers exchanges match too.
@@ -570,6 +636,7 @@ export class Simulation {
 
   private startLink(l: LinkRt): void {
     if (l.queue === null || l.tag !== null || l.done) return;
+    if (l.remote !== null && !l.remote.reachable()) return;
     const tag = `link.${l.spec.id}`;
     try {
       this.broker.consume(l.queue, {
@@ -595,13 +662,76 @@ export class Simulation {
    * A federated queue only fetches from upstream while it has consumers of its own.
    * https://www.rabbitmq.com/docs/federated-queues#how-it-works
    */
-  private syncFederatedQueues(): void {
+  private syncFederatedQueues(notify = true): void {
     for (const l of this.links.values()) {
       if (l.spec.kind !== "federation-queue") continue;
-      const wanted = [...this.consumers.values()].some((c) => c.spec.queue === l.spec.destination && c.tags.length > 0);
+      const wanted = l.remote ? l.remote.wanted() : this.hasActiveConsumer(l.spec.destination);
       if (wanted) this.startLink(l);
       else this.stopLink(l);
     }
+    if (notify) this.ctx.consumersChanged();
+  }
+
+  /** A running consumer reads from the queue (queue id). */
+  hasActiveConsumer(queueId: string): boolean {
+    return [...this.consumers.values()].some((c) => c.spec.queue === queueId && c.tags.length > 0);
+  }
+
+  /** Another cluster's consumers changed: start or stop queue federation into it. */
+  syncLinks(): void {
+    this.syncFederatedQueues(false);
+    this.afterEvent();
+  }
+
+  /** Name of an exchange (routing key null) or queue (routing key = name) by id, for links from other clusters. */
+  destinationOf(id: string): { exchange: string; routingKey: string | null } | null {
+    const x = this.exchangeNames.get(id);
+    if (x !== undefined) return { exchange: x, routingKey: null };
+    const q = this.queueNames.get(id);
+    if (q !== undefined && !this.superPartitions.has(id)) return { exchange: "", routingKey: q };
+    return null;
+  }
+
+  /** Connects links whose destination is in another cluster (after every cluster is built). */
+  connectRemoteLinks(): void {
+    const resolve = this.ctx.remote;
+    if (resolve === null) return;
+    for (const spec of this.pendingRemote.splice(0)) this.buildLink(spec, this.exchangeNames, resolve(spec));
+    this.syncFederatedQueues(false);
+    this.afterEvent();
+  }
+
+  /** The WAN went down or came back: links into other clusters stop or resume. */
+  wanChanged(): void {
+    for (const l of this.links.values()) {
+      if (l.remote === null || l.done) continue;
+      const up = l.remote.reachable();
+      if (!up && l.tag !== null) {
+        this.stopLink(l);
+        this.record("link-disconnected", null, { link: l.spec.name });
+      } else if (up && l.tag === null) {
+        if (l.spec.kind === "federation-queue" && !l.remote.wanted()) continue;
+        this.startLink(l);
+        if (l.tag !== null) this.record("link-connected", null, { link: l.spec.name });
+      }
+    }
+    this.afterEvent();
+  }
+
+  /** A link of another cluster republishes into this one. */
+  acceptFromLink(link: { id: string; name: string }, exchange: string, routingKey: string, properties: MessageProperties, bodySize: number): void {
+    this.remotePublisher = link;
+    try {
+      this.broker.publish(exchange, routingKey, properties, { bodySize });
+    } finally {
+      this.remotePublisher = null;
+    }
+    this.afterEvent();
+  }
+
+  /** Records an event of the whole simulation (WAN changes) in this cluster's trace. */
+  note(type: TraceType, params: TraceEvent["params"]): void {
+    this.record(type, null, params);
   }
 
   private onLinkDelivery(l: LinkRt, d: Delivery): void {
@@ -631,14 +761,15 @@ export class Simulation {
         return;
       }
       const prev = Array.isArray(headers["x-received-from"]) ? headers["x-received-from"] : [];
-      headers["x-received-from"] = [...prev, { uri: "amqp://upstream", exchange: this.scenario.topology.exchanges.find((x) => x.id === l.spec.source)?.name ?? "", redelivered: d.redelivered }];
+      headers["x-received-from"] = [...prev, { uri: `amqp://${l.remote ? (this.ctx.siteId ?? "main") : "upstream"}`, exchange: this.scenario.topology.exchanges.find((x) => x.id === l.spec.source)?.name ?? "", redelivered: d.redelivered }];
     } else if (l.spec.kind === "shovel") {
       headers["x-shovelled"] = [{ "shovel-name": l.spec.name, "shovel-type": "dynamic", "src-queue": d.queue }];
     }
     const key = l.routingKey ?? d.message.routingKey;
     this.linkPublishing = l;
     try {
-      this.broker.publish(l.exchange, key, { ...props, headers }, { bodySize: d.message.bodySize });
+      if (l.remote) l.remote.publish(l.exchange, key, { ...props, headers }, d.message.bodySize);
+      else this.broker.publish(l.exchange, key, { ...props, headers }, { bodySize: d.message.bodySize });
       l.transferred++;
       this.record("link-transferred", d.message.id, { link: l.spec.name, from: d.queue, to: l.exchange === "" ? key : l.exchange });
     } catch (e) {
@@ -670,6 +801,7 @@ export class Simulation {
       try {
         this.broker.declareExchange({ name: x.name, type: x.type, durable: x.durable, internal: x.internal, arguments: effectiveExchangeArguments(s, x).args });
         exchangeName.set(x.id, x.name);
+        this.exchangeNames.set(x.id, x.name);
         this.exchangeIdByName.set(x.name, x.id);
       } catch (e) {
         this.issue(x.id, "error", "amqp", describeError(e));
@@ -1565,7 +1697,8 @@ export class Simulation {
   // ---------------------------------------------------------------- events
 
   private record(type: TraceType, messageId: number | null, params: TraceEvent["params"]): void {
-    this.trace.push({ seq: ++this.seq, time: this.scheduler.now, type, messageId, params });
+    const site = this.ctx.siteId;
+    this.trace.push({ seq: ++this.ctx.counter.seq, time: this.scheduler.now, type, messageId, params, ...(site !== null ? { site } : {}) });
     if (this.trace.length > TRACE_BUFFER) this.trace.splice(0, this.trace.length - TRACE_BUFFER);
   }
 
@@ -1632,9 +1765,10 @@ export class Simulation {
         // Event exchange messages are recorded as "broker-event".
         if (!p && e.exchange === EVENT_EXCHANGE) break;
         if (p && p.spec.exchange !== DEFAULT_EXCHANGE_ID) this.pulse(edgeIds.producer(p.spec.id), "msg", e.messageId, this.lastStage(e.messageId) + 1);
-        if (this.linkPublishing) this.pulse(edgeIds.link(this.linkPublishing.spec.id), "msg", e.messageId, this.lastStage(e.messageId) + 1);
+        const via = this.linkPublishing?.spec ?? this.remotePublisher;
+        if (via) this.pulse(edgeIds.link(via.id), "msg", e.messageId, this.lastStage(e.messageId) + 1);
         this.record("published", e.messageId, {
-          producer: p?.spec.name ?? this.linkPublishing?.spec.name ?? this.replying?.spec.name ?? "", exchange: e.exchange, key: e.routingKey, ...(p && p.hashedKey !== null ? { hashed: p.hashedKey } : {}),
+          producer: p?.spec.name ?? via?.name ?? this.replying?.spec.name ?? "", exchange: e.exchange, key: e.routingKey, ...(p && p.hashedKey !== null ? { hashed: p.hashedKey } : {}),
         });
         break;
       }
@@ -1851,7 +1985,7 @@ export class Simulation {
         const streams = (parts ?? [name]).map((n) => this.broker.stream(n)).filter((x): x is StreamQueue => x !== undefined);
         const unacked = (parts ?? [name]).reduce((n, part) => n + this.broker.unackedCount(part), 0);
         const tail = single
-          ? single.tail(MESSAGE_VIEW_LIMIT).toReversed().map((e) => Simulation.messageView(
+          ? single.tail(MESSAGE_VIEW_LIMIT).toReversed().map((e) => ClusterSimulation.messageView(
             { message: e.message, enqueuedAt: e.timestamp, expiresAt: null, redelivered: false, priority: 0, deliveryCount: 0, acquiredCount: 0, availableAt: null },
             e.offset,
           ))
@@ -1870,7 +2004,7 @@ export class Simulation {
         name, type: q.type, streams: [], ready: q.readyCount, delayed: q.delayedCount - q.deferredCount, deferred: q.deferredCount, pendingDeadLetters: q.pendingDeadLetters.length,
         deliveryLimit: q.settings.deliveryLimit, activeConsumer: active === null ? null : (this.consumerByTag.get(active)?.spec.id ?? null),
         unacked: this.broker.unackedCount(name), readyBytes: q.readyBytes, ...c,
-        messages: q.list(MESSAGE_VIEW_LIMIT).map((qm) => Simulation.messageView(qm, null)),
+        messages: q.list(MESSAGE_VIEW_LIMIT).map((qm) => ClusterSimulation.messageView(qm, null)),
       };
     }
     const producers: Record<string, ProducerView> = {};
@@ -1901,6 +2035,8 @@ export class Simulation {
       broker: this.brokerView(),
       links: Object.fromEntries([...this.links].map(([id, l]) => [id, { transferred: l.transferred, inFlight: l.inFlight, running: l.tag !== null, done: l.done }])),
       cluster: this.clusterView(),
+      sites: {},
+      disconnected: [],
     };
   }
 
@@ -1922,6 +2058,200 @@ export class Simulation {
   /** Full trace (bounded), for tests and exports. */
   traceSince(sinceSeq: number): TraceEvent[] {
     return this.trace.filter((e) => e.seq > sinceSeq);
+  }
+}
+
+// ------------------------------------------------------- several clusters
+
+/** Message ids of each further cluster start this far apart, so ids stay unique. */
+const SITE_MESSAGE_ID_SPAN = 1_000_000_000;
+
+/**
+ * Splits a scenario into one scenario per cluster. Bindings between clusters cannot exist in
+ * RabbitMQ: they are reported and left out. Every cluster gets the version, broker settings and
+ * policies of the scenario.
+ */
+function splitScenario(s: Scenario, issues: SimIssue[]): Map<string | null, Scenario> {
+  for (const b of s.topology.bindings) {
+    if (siteOf(s, b.source) !== siteOf(s, b.destination)) issues.push({ target: b.id, severity: "error", code: "binding.crossCluster", params: {} });
+  }
+  return new Map([null, ...s.sites.map((x) => x.id)].map((site) => [site, scenarioForSite(s, site)]));
+}
+
+interface SitePart {
+  site: string | null;
+  sim: ClusterSimulation;
+}
+
+/**
+ * Simulation of a scenario: the main cluster and any further clusters, on one virtual clock.
+ * Shovels and federation links may cross clusters; a WAN outage stops them until it ends.
+ * Without further clusters this is exactly one ClusterSimulation.
+ */
+export class Simulation {
+  readonly scheduler = new Scheduler();
+  private readonly counter = { seq: 0 };
+  private readonly parts: SitePart[] = [];
+  private readonly ownIssues: SimIssue[] = [];
+  private readonly owner = new Map<string, ClusterSimulation>();
+  /** Clusters cut off by the WAN ("" = main cluster). */
+  private readonly down = new Set<string>();
+  private readonly scenario: Scenario;
+
+  constructor(scenario: Scenario) {
+    this.scenario = scenario;
+    const single = scenario.sites.length === 0;
+    const scenarios = single ? new Map<string | null, Scenario>([[null, scenario]]) : splitScenario(scenario, this.ownIssues);
+    let i = 0;
+    for (const [site, sub] of scenarios) {
+      const sim = new ClusterSimulation(sub, {
+        scheduler: this.scheduler, counter: this.counter, siteId: site, firstMessageId: 1 + i * SITE_MESSAGE_ID_SPAN,
+        remote: single ? null : (spec) => this.remoteTarget(site, spec),
+        consumersChanged: () => {
+          for (const p of this.parts) if (p.site !== site) p.sim.syncLinks();
+        },
+      });
+      i++;
+      this.parts.push({ site, sim });
+      const ids = [
+        ...sub.topology.exchanges, ...sub.topology.queues, ...sub.topology.bindings,
+        ...sub.clients.producers, ...sub.clients.consumers, ...sub.links,
+      ].map((x) => x.id);
+      for (const id of ids) this.owner.set(id, sim);
+    }
+    for (const p of this.parts) p.sim.connectRemoteLinks();
+    for (const ev of scenario.wanEvents) this.scheduler.at(ev.at, () => this.wan(ev.action === "disconnect", ev.site));
+  }
+
+  private get main(): ClusterSimulation {
+    const p = this.parts[0];
+    if (!p) throw new Error("simulation without clusters");
+    return p.sim;
+  }
+
+  private remoteTarget(from: string | null, spec: LinkSpec): RemoteTarget | null {
+    const s = this.scenario;
+    const to = siteOf(s, spec.destination);
+    const part = this.parts.find((p) => p.site === to);
+    if (!part || to === from) return null;
+    const dest = part.sim.destinationOf(spec.destination);
+    if (dest === null) return null;
+    return {
+      ...dest,
+      bindings: s.topology.bindings.filter((b): b is BindingSpec => b.source === spec.destination),
+      cluster: to === null ? "" : (s.sites.find((x) => x.id === to)?.name ?? to),
+      publish: (exchange, routingKey, properties, bodySize) => part.sim.acceptFromLink({ id: spec.id, name: spec.name }, exchange, routingKey, properties, bodySize),
+      wanted: () => part.sim.hasActiveConsumer(spec.destination),
+      reachable: () => !this.down.has(from ?? "") && !this.down.has(to ?? ""),
+    };
+  }
+
+  /** Cuts (or restores) the WAN between one cluster and all others. */
+  private wan(cut: boolean, site: string | null): void {
+    const key = site ?? "";
+    if (cut === this.down.has(key)) return;
+    if (cut) this.down.add(key);
+    else this.down.delete(key);
+    const name = site === null ? "" : (this.scenario.sites.find((x) => x.id === site)?.name ?? site);
+    this.main.note(cut ? "wan-disconnected" : "wan-connected", { cluster: name });
+    for (const p of this.parts) p.sim.wanChanged();
+  }
+
+  get broker(): Broker {
+    return this.main.broker;
+  }
+
+  get issues(): SimIssue[] {
+    return [...this.ownIssues, ...this.parts.flatMap((p) => p.sim.issues)];
+  }
+
+  get now(): number {
+    return this.scheduler.now;
+  }
+
+  /** Runs the next scheduled event. Returns false if nothing is scheduled. */
+  step(): boolean {
+    return this.scheduler.step();
+  }
+
+  /**
+   * Advances the virtual clock to `time`, running at most `maxEvents` events.
+   * Returns false if the event budget ran out before reaching `time`.
+   */
+  advanceTo(time: number, maxEvents = Infinity): boolean {
+    let n = 0;
+    for (;;) {
+      const next = this.scheduler.nextTime();
+      if (next === null || next > time) break;
+      if (n >= maxEvents) return false;
+      this.scheduler.step();
+      n++;
+    }
+    this.scheduler.runUntil(time);
+    return true;
+  }
+
+  nextEventTime(): number | null {
+    return this.scheduler.nextTime();
+  }
+
+  publishOnce(producerId: string): void {
+    this.owner.get(producerId)?.publishOnce(producerId);
+  }
+
+  setConsumerActive(consumerId: string, active: boolean): void {
+    this.owner.get(consumerId)?.setConsumerActive(consumerId, active);
+  }
+
+  purge(queueId: string): void {
+    this.owner.get(queueId)?.purge(queueId);
+  }
+
+  /** Node action in one cluster (site id, or null for the main cluster); "wan-cut"/"wan-restore" act on its WAN. */
+  clusterAction(action: ClusterAction | "grow" | "shrink" | "rebalance" | "wan-cut" | "wan-restore", node: string | null, site: string | null = null): void {
+    if (action === "wan-cut" || action === "wan-restore") {
+      this.wan(action === "wan-cut", site);
+      return;
+    }
+    this.parts.find((p) => p.site === site)?.sim.clusterAction(action, node);
+  }
+
+  scenarioConsumerName(id: string): string | undefined {
+    return this.owner.get(id)?.scenarioConsumerName(id);
+  }
+
+  drain(sinceSeq: number): SimDrain {
+    if (this.parts.length === 1) return this.main.drain(sinceSeq);
+    const events: TraceEvent[] = [];
+    const pulses: Pulse[] = [];
+    for (const p of this.parts) {
+      const d = p.sim.drain(sinceSeq);
+      events.push(...d.events);
+      pulses.push(...d.pulses);
+    }
+    return { events: events.toSorted((a, b) => a.seq - b.seq), pulses };
+  }
+
+  state(): SimState {
+    const st = this.main.state();
+    if (this.parts.length === 1) return st;
+    st.issues = this.issues;
+    for (const p of this.parts.slice(1)) {
+      const o = p.sim.state();
+      Object.assign(st.queues, o.queues);
+      Object.assign(st.deletedQueues, o.deletedQueues);
+      Object.assign(st.producers, o.producers);
+      Object.assign(st.consumers, o.consumers);
+      Object.assign(st.bindings, o.bindings);
+      Object.assign(st.links, o.links);
+      if (p.site !== null) st.sites[p.site] = { broker: o.broker, cluster: o.cluster };
+    }
+    st.disconnected = [...this.down];
+    return st;
+  }
+
+  traceSince(sinceSeq: number): TraceEvent[] {
+    return this.parts.flatMap((p) => p.sim.traceSince(sinceSeq)).toSorted((a, b) => a.seq - b.seq);
   }
 }
 

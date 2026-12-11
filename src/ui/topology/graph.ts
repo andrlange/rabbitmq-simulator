@@ -29,13 +29,14 @@ export function bindingLabel(x: ExchangeSpec | undefined, routingKey: string, ar
 export function buildEdges(s: Scenario): EdgeModel[] {
   const out: EdgeModel[] = [];
   const exById = new Map(s.topology.exchanges.map((x) => [x.id, x]));
-  const queueByName = new Map(s.topology.queues.map((q) => [q.name, q.id]));
+  // The default exchange routes by queue name within one cluster.
+  const queueByName = (site: string | null, name: string): string | undefined => s.topology.queues.find((q) => q.site === site && q.name === name)?.id;
 
   for (const p of s.clients.producers) {
     if (p.exchange === null) continue;
     if (p.exchange === DEFAULT_EXCHANGE_ID) {
       for (const key of new Set(p.routingKeys)) {
-        const q = queueByName.get(key);
+        const q = queueByName(p.site, key);
         if (q !== undefined) out.push({ id: edgeIds.producerDirect(p.id, q), source: p.id, target: q, variant: "direct", label: null, bindingId: null });
       }
     } else if (exById.has(p.exchange) || s.topology.queues.some((q) => q.id === p.exchange && q.type === "super-stream")) {
@@ -58,7 +59,7 @@ export function buildEdges(s: Scenario): EdgeModel[] {
     if (q.deadLetterExchange === null) continue;
     let target: string | undefined;
     if (q.deadLetterExchange !== DEFAULT_EXCHANGE_ID) target = exById.has(q.deadLetterExchange) ? q.deadLetterExchange : undefined;
-    else if (q.deadLetterRoutingKey !== null) target = queueByName.get(q.deadLetterRoutingKey);
+    else if (q.deadLetterRoutingKey !== null) target = queueByName(q.site, q.deadLetterRoutingKey);
     if (target !== undefined) out.push({ id: edgeIds.deadLetter(q.id), source: q.id, target, variant: "deadLetter", label: q.deadLetterRoutingKey, bindingId: null });
   }
   for (const c of s.clients.consumers) {

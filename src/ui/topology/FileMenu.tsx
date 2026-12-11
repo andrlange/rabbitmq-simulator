@@ -18,6 +18,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
 
 export function FileMenu() {
   const { t } = useTranslation();
+  const sites = useEditor((st) => st.scenario.sites);
   const menu = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [link, setLink] = useState("");
@@ -62,7 +63,14 @@ export function FileMenu() {
         <button type="button" onClick={() => void doImport()}>{t("file.import")}</button>
         <hr />
         <button type="button" onClick={() => { hide(); downloadJson(`${slug(current().name)}.rmqsim.json`, current()); }}>{t("file.exportScenario")}</button>
-        <button type="button" onClick={() => { hide(); downloadJson(`${slug(current().name)}.definitions.json`, toDefinitions(current())); }}>{t("file.exportDefinitions")}</button>
+        <button type="button" onClick={() => { hide(); downloadJson(`${slug(current().name)}.definitions.json`, toDefinitions(current())); }}>
+          {sites.length > 0 ? t("file.exportDefinitionsOf", { cluster: t("cluster.main") }) : t("file.exportDefinitions")}
+        </button>
+        {sites.map((x) => (
+          <button key={x.id} type="button" onClick={() => { hide(); downloadJson(`${slug(current().name)}.${slug(x.name)}.definitions.json`, toDefinitions(current(), x.id)); }}>
+            {t("file.exportDefinitionsOf", { cluster: x.name })}
+          </button>
+        ))}
         <hr />
         <button type="button" onClick={() => void share()}>{t("file.share")}</button>
       </div>

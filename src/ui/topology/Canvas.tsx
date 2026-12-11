@@ -7,12 +7,14 @@ import {
   type EdgeChange,
   type NodeChange,
   ReactFlow,
+  ViewportPortal,
+  useNodes,
   useReactFlow,
 } from "@xyflow/react";
 import { type DragEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LAYOUT } from "../../engine/layout";
-import { type NodeKind, type Point, type Scenario, nodeKind } from "../../engine/scenario";
+import { type NodeKind, type Point, type Scenario, nodeKind, siteOf } from "../../engine/scenario";
 import { announce } from "../announce";
 import { useSim } from "../simStore";
 import { prefersReducedMotion } from "./animator";
@@ -31,6 +33,49 @@ function nodeName(s: Scenario, id: string): string {
   return (
     s.topology.exchanges.find((x) => x.id === id)?.name ?? s.topology.queues.find((x) => x.id === id)?.name ??
     s.clients.producers.find((x) => x.id === id)?.name ?? s.clients.consumers.find((x) => x.id === id)?.name ?? id
+  );
+}
+
+const FRAME_PAD = 28;
+const FRAME_HEAD = 26;
+
+/**
+ * Outline and name of each cluster around its nodes, when the scenario has further clusters.
+ * Decoration only: the cluster of each node is also in its inspector and the list view.
+ */
+function SiteFrames() {
+  const { t } = useTranslation();
+  const s = useEditor((st) => st.scenario);
+  const nodes = useNodes<TopoNode>();
+  if (s.sites.length === 0) return null;
+  const boxes = new Map<string | null, { x0: number; y0: number; x1: number; y1: number }>();
+  for (const n of nodes) {
+    const site = siteOf(s, n.id);
+    const w = n.measured?.width ?? 180;
+    const h = n.measured?.height ?? 100;
+    const b = boxes.get(site);
+    if (!b) boxes.set(site, { x0: n.position.x, y0: n.position.y, x1: n.position.x + w, y1: n.position.y + h });
+    else {
+      b.x0 = Math.min(b.x0, n.position.x);
+      b.y0 = Math.min(b.y0, n.position.y);
+      b.x1 = Math.max(b.x1, n.position.x + w);
+      b.y1 = Math.max(b.y1, n.position.y + h);
+    }
+  }
+  return (
+    <ViewportPortal>
+      {[...boxes].map(([site, b]) => (
+        <div
+          key={site ?? ""} className="site-frame" aria-hidden="true"
+          style={{
+            transform: `translate(${b.x0 - FRAME_PAD}px, ${b.y0 - FRAME_PAD - FRAME_HEAD}px)`,
+            width: b.x1 - b.x0 + 2 * FRAME_PAD, height: b.y1 - b.y0 + 2 * FRAME_PAD + FRAME_HEAD,
+          }}
+        >
+          <span className="site-frame-label">{site === null ? t("cluster.main") : (s.sites.find((x) => x.id === site)?.name ?? site)}</span>
+        </div>
+      ))}
+    </ViewportPortal>
   );
 }
 
@@ -201,6 +246,7 @@ export function Canvas() {
         proOptions={{ hideAttribution: false }}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
+        <SiteFrames />
         <Controls showInteractive={false} fitViewOptions={FIT}>
           <ControlButton onClick={align} title={t("canvas.alignHint")} aria-label={t("canvas.align")} className="ctl-align">
             <svg viewBox="0 0 16 16" aria-hidden="true">

@@ -69,7 +69,7 @@ export class SimHost {
           this.sim?.purge(cmd.queueId);
           break;
         case "cluster":
-          this.sim?.clusterAction(cmd.action, cmd.node);
+          this.sim?.clusterAction(cmd.action, cmd.node, cmd.site ?? null);
           break;
         default:
           break;

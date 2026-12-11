@@ -34,8 +34,9 @@ Early development. What works today:
   deferred messages, RPC with direct reply-to, temporary queues, transactions),
   5 streaming scenarios (replay, retention, super stream, Bloom filtering, SQL filtering), 9 protocol and plugin
   scenarios (consistent hash, delayed exchange, MQTT sensors, AMQP 1.0 outcomes, memory alarm,
-  recent history, event exchange, shovel, federation) and 5 cluster scenarios (quorum failover, network
-  partition, classic queue on a failed node, classic mirrored queue, stream replicas).
+  recent history, event exchange, shovel, federation) and 7 cluster scenarios (quorum failover, network
+  partition, classic queue on a failed node, classic mirrored queue, stream replicas, disaster recovery
+  site with a shovel, regional clusters with federation).
 - **Policies and operator policies** by name pattern, priority and apply-to; the inspector
   shows the effective arguments of a queue or exchange and where each value comes from.
 - **Info buttons**: every component and option has an (i) button with a short explanation.
@@ -67,6 +68,8 @@ Early development. What works today:
   quorum queue and stream leader elections with visible Raft terms, quorum loss, grow, shrink
   and rebalance, leader locators and AZ placement, classic mirrored queues (3.x) with
   synchronised and unsynchronised promotion, and clients that reconnect to another node.
+- **Several clusters side by side**: further clusters with their own nodes, connected only by shovels
+  and federation over a WAN you can cut; `definitions.json` per cluster.
 - **App shell**: light, dark and system themes, six languages (EN, DE, ES, IT, FR, NL),
   version selector, responsive layout down to phones.
 - **Version guide**: what is new in each version from 3.5 to 4.4.

@@ -19,6 +19,9 @@ import {
   isHeaderValue,
   queueArguments,
   streamArguments,
+  scenarioForSite,
+  siteHost,
+  siteOf,
 } from "./scenario";
 import { POLICY_APPLY_TO } from "./policies";
 import type { Version } from "./version";
@@ -61,22 +64,28 @@ function escapeRegExp(name: string): string {
   return name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function linkDefinitions(s: Scenario): { parameters: Obj[]; policies: Obj[] } {
+/**
+ * Shovels go with the cluster they consume from; federation is configured on the downstream
+ * cluster. A link to another cluster points its URI at that cluster.
+ */
+function linkDefinitions(s: Scenario, site: string | null): { parameters: Obj[]; policies: Obj[] } {
   const nameOf = (id: string): string | undefined => s.topology.queues.find((q) => q.id === id)?.name ?? s.topology.exchanges.find((x) => x.id === id)?.name;
+  const uri = (id: string): string => (siteOf(s, id) === site ? "amqp://" : `amqp://${siteHost(s, siteOf(s, id))}`);
   const parameters: Obj[] = [];
   const policies: Obj[] = [];
   for (const l of s.links) {
     const src = nameOf(l.source);
     const dst = nameOf(l.destination);
     if (src === undefined || dst === undefined) continue;
+    if (siteOf(s, l.kind === "shovel" ? l.source : l.destination) !== site) continue;
     if (l.kind === "shovel") {
       const toQueue = s.topology.queues.some((q) => q.id === l.destination);
       parameters.push({
         vhost: VHOST, component: "shovel", name: l.name,
         value: {
-          "src-protocol": "amqp091", "src-uri": "amqp://", "src-queue": src, "src-prefetch-count": l.prefetch,
+          "src-protocol": "amqp091", "src-uri": uri(l.source), "src-queue": src, "src-prefetch-count": l.prefetch,
           "src-delete-after": l.deleteAfter ?? "never",
-          "dest-protocol": "amqp091", "dest-uri": "amqp://",
+          "dest-protocol": "amqp091", "dest-uri": uri(l.destination),
           ...(toQueue ? { "dest-queue": dst } : { "dest-exchange": dst, ...(l.routingKey !== null ? { "dest-exchange-key": l.routingKey } : {}) }),
           "ack-mode": l.ackMode, "reconnect-delay": 5,
         },
@@ -85,7 +94,7 @@ function linkDefinitions(s: Scenario): { parameters: Obj[]; policies: Obj[] } {
       const queue = l.kind === "federation-queue";
       parameters.push({
         vhost: VHOST, component: "federation-upstream", name: l.name,
-        value: { uri: "amqp://", "prefetch-count": l.prefetch, ...(queue ? { queue: src } : { exchange: src, "max-hops": l.maxHops }) },
+        value: { uri: uri(l.source), "prefetch-count": l.prefetch, ...(queue ? { queue: src } : { exchange: src, "max-hops": l.maxHops }) },
       });
       policies.push({
         vhost: VHOST, name: `federate-${l.name}`, pattern: `^${escapeRegExp(dst)}$`, "apply-to": queue ? "queues" : "exchanges",
@@ -116,11 +125,13 @@ function userPolicies(s: Scenario, operator: boolean): Obj[] {
   }));
 }
 
-export function toDefinitions(s: Scenario): Record<string, unknown> {
+/** definitions.json of one cluster (site id, or null for the main cluster). */
+export function toDefinitions(full: Scenario, site: string | null = null): Record<string, unknown> {
+  const s = scenarioForSite(full, site);
   const exName = new Map(s.topology.exchanges.map((x) => [x.id, x.name]));
   const qName = new Map(s.topology.queues.filter((q) => q.type !== "super-stream").map((q) => [q.id, q.name]));
   const supers = superStreamDefinitions(s);
-  const links = linkDefinitions(s);
+  const links = linkDefinitions(full, site);
   return {
     rabbit_version: `${s.rabbitmqVersion}.0`,
     rabbitmq_version: `${s.rabbitmqVersion}.0`,

@@ -3,11 +3,11 @@
  * actions (stop, start, isolate, heal, grow, shrink, rebalance) and scheduled failures.
  * The replica table is the non-visual equivalent of the node columns.
  */
-import { useId } from "react";
+import { useId, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { isAvailable } from "../../engine/features";
-import { CLUSTER_ACTIONS, type ClusterAction, PARTITION_HANDLINGS, type PartitionHandling, type Scenario } from "../../engine/scenario";
+import { CLUSTER_ACTIONS, type ClusterAction, type ClusterSpec, PARTITION_HANDLINGS, type PartitionHandling, type Scenario, WAN_ACTIONS, type WanAction } from "../../engine/scenario";
 import type { ClusterNodeView, ClusterView as ClusterSnapshot, ReplicaView } from "../../engine/simulation";
 import type { ClusterCommand } from "../../sim/protocol";
 import { InfoTip } from "../InfoTip";
@@ -20,71 +20,139 @@ import { gateReason } from "../topology/gate";
 import { openCatalog } from "../topology/session";
 import { SimControls } from "../topology/SimControls";
 import {
-  addClusterEvent, addClusterNode, createCluster, removeCluster, removeClusterEvent, removeClusterNode, setCluster, setClusterEvent, setNode,
+  addClusterEvent, addClusterNode, addSite, addWanEvent, clusterSpecOf, createCluster, removeCluster, removeClusterEvent, removeClusterNode,
+  removeSite, removeWanEvent, renameSite, setCluster, setClusterEvent, setNode, setWanEvent, siteName,
 } from "./edit";
 
-function send(action: ClusterCommand, node: string | null): void {
-  simSend({ type: "cluster", action, node });
+function send(action: ClusterCommand, node: string | null, site: string | null): void {
+  simSend({ type: "cluster", action, node, site });
 }
 
 /** Snapshot of the running simulation, or a resting view built from the scenario. */
-function useClusterSnapshot(s: Scenario): ClusterSnapshot {
-  const live = useSim((st) => st.snap?.cluster ?? null);
-  if (live && live.nodes.length === s.cluster.nodes.length && live.nodes.every((n, i) => n.id === s.cluster.nodes[i]?.id)) return live;
+function useClusterSnapshot(c: ClusterSpec, site: string | null): ClusterSnapshot {
+  const live = useSim((st) => (site === null ? st.snap?.cluster : st.snap?.sites[site]?.cluster) ?? null);
+  if (live && live.nodes.length === c.nodes.length && live.nodes.every((n, i) => n.id === c.nodes[i]?.id)) return live;
   return {
-    nodes: s.cluster.nodes.map((n) => ({ id: n.id, name: n.name, az: n.az, state: "up", group: 0, clients: 0, leaders: 0 })),
-    partitioned: false, replicas: [], handling: s.cluster.partitionHandling, metadataStore: s.cluster.metadataStore,
+    nodes: c.nodes.map((n) => ({ id: n.id, name: n.name, az: n.az, state: "up", group: 0, clients: 0, leaders: 0 })),
+    partitioned: false, replicas: [], handling: c.partitionHandling, metadataStore: c.metadataStore,
   };
 }
 
 export function ClusterView() {
   const { t } = useTranslation();
   const s = useEditor((st) => st.scenario);
+  const [picked, setPicked] = useState<string | null>(null);
+  // A removed cluster falls back to the main cluster.
+  const site = picked !== null && s.sites.some((x) => x.id === picked) ? picked : null;
+  const c = clusterSpecOf(s, site) ?? s.cluster;
   return (
     <div className="page cluster">
       <div className="page-head">
         <h1>{t("cluster.title")}</h1>
         <p>{t("cluster.subtitle")}</p>
       </div>
-      {s.cluster.nodes.length === 0 ? <EmptyCluster /> : <ClusterBody s={s} />}
+      <ClusterTabs s={s} site={site} onPick={setPicked} />
+      {(site !== null || s.sites.length > 0) && <SitePanel s={s} site={site} onRemoved={() => setPicked(null)} />}
+      {c.nodes.length === 0 ? <EmptyCluster site={site} /> : <ClusterBody s={s} c={c} site={site} />}
     </div>
   );
 }
 
-function EmptyCluster() {
+/** One button per cluster, plus adding a further cluster. */
+function ClusterTabs({ s, site, onPick }: { s: Scenario; site: string | null; onPick: (site: string | null) => void }) {
+  const { t } = useTranslation();
+  const label = (id: string | null): string => siteName(s, id) ?? t("cluster.main");
+  return (
+    <div className="cl-sites" role="group" aria-label={t("cluster.sites")}>
+      {[null, ...s.sites.map((x) => x.id)].map((id) => (
+        <button key={id ?? ""} type="button" className="ctl" aria-pressed={id === site} onClick={() => onPick(id)}>{label(id)}</button>
+      ))}
+      <button
+        type="button" className="ctl"
+        onClick={() => { const id = addSite(t("cluster.newSiteName", { n: s.sites.length + 2 })); onPick(id); announce(t("cluster.siteAdded")); }}
+      >
+        {t("cluster.addSite")}
+      </button>
+      <InfoTip topic="sites" title={t("cluster.sites")} />
+    </div>
+  );
+}
+
+/** Name and WAN of a cluster; removing a further cluster. */
+function SitePanel({ s, site, onRemoved }: { s: Scenario; site: string | null; onRemoved: () => void }) {
+  const { t } = useTranslation();
+  const name = siteName(s, site);
+  const down = useSim((st) => st.snap?.disconnected.includes(site ?? "") ?? false);
+  const events = s.wanEvents.filter((e) => e.site === site);
+  const actionOptions: Array<Option<WanAction>> = WAN_ACTIONS.map((a) => ({ value: a, label: t(`cluster.wan.${a}`) }));
+  return (
+    <section className="cl-section cl-site" aria-labelledby="cl-site-h">
+      <h2 id="cl-site-h">{name ?? t("cluster.main")}</h2>
+      {site !== null && name !== null && (
+        <div className="cl-site-row">
+          <TextField label={t("cluster.siteName")} value={name} onCommit={(x) => renameSite(site, x)} />
+          <button type="button" className="ctl small danger" onClick={() => { removeSite(site); onRemoved(); announce(t("cluster.siteRemoved", { name })); }}>
+            {t("cluster.removeSite", { name })}
+          </button>
+        </div>
+      )}
+      <p className="field-hint">{t("cluster.siteHint")}</p>
+      <div className="cl-site-row">
+        <span className={`cl-state ${down ? "down" : "up"}`} role="status">{down ? t("cluster.wan.down") : t("cluster.wan.up")}</span>
+        <button type="button" className="ctl small" onClick={() => send(down ? "wan-restore" : "wan-cut", null, site)}>
+          {down ? t("cluster.wan.restore") : t("cluster.wan.cut")}
+        </button>
+      </div>
+      <h3>{t("cluster.wan.events")}</h3>
+      {events.length === 0 && <p className="field-hint">{t("cluster.noEvents")}</p>}
+      <ol className="cl-events">
+        {events.map((e, i) => (
+          <li key={`${i}-${e.at}-${e.action}`}>
+            <NumberField label={t("cluster.at")} unit="ms" min={0} step={500} value={e.at} onCommit={(x) => setWanEvent(site, i, (d) => { d.at = x ?? 0; })} />
+            <SelectField label={t("cluster.action")} value={e.action} options={actionOptions} onChange={(x) => setWanEvent(site, i, (d) => { d.action = x; })} />
+            <button type="button" className="ctl small" onClick={() => removeWanEvent(site, i)}>{t("cluster.removeEvent")}</button>
+          </li>
+        ))}
+      </ol>
+      <button type="button" className="ctl" onClick={() => addWanEvent(site)}>{t("cluster.addEvent")}</button>
+    </section>
+  );
+}
+
+function EmptyCluster({ site }: { site: string | null }) {
   const { t } = useTranslation();
   return (
     <div className="empty">
       <h2>{t("cluster.emptyTitle")}</h2>
       <p>{t("cluster.emptyBody")}</p>
       <div className="row-actions">
-        <button type="button" className="ctl primary" onClick={() => { createCluster(3); announce(t("cluster.created")); }}>{t("cluster.create")}</button>
+        <button type="button" className="ctl primary" onClick={() => { createCluster(site, 3); announce(t("cluster.created")); }}>{t("cluster.create")}</button>
         <button type="button" className="ctl" onClick={() => { location.hash = "#/topology"; openCatalog(); }}>{t("cluster.openDemos")}</button>
       </div>
     </div>
   );
 }
 
-function ClusterBody({ s }: { s: Scenario }) {
+function ClusterBody({ s, c, site }: { s: Scenario; c: ClusterSpec; site: string | null }) {
   const { t } = useTranslation();
-  const snap = useClusterSnapshot(s);
+  const snap = useClusterSnapshot(c, site);
   const raft = snap.replicas.some((r) => r.kind === "quorum" || r.kind === "stream");
   return (
     <>
       <div className="cl-toolbar">
         <SimControls />
-        <button type="button" className="ctl" disabled={!snap.partitioned} onClick={() => send("heal", null)}>{t("cluster.heal")}</button>
-        <button type="button" className="ctl" disabled={!raft} onClick={() => send("rebalance", null)}>{t("cluster.rebalance")}</button>
+        <button type="button" className="ctl" disabled={!snap.partitioned} onClick={() => send("heal", null, site)}>{t("cluster.heal")}</button>
+        <button type="button" className="ctl" disabled={!raft} onClick={() => send("rebalance", null, site)}>{t("cluster.rebalance")}</button>
         <InfoTip topic="clusterActions" title={t("cluster.actions")} />
       </div>
       <Status snap={snap} />
       <div className="cl-nodes">
-        {snap.nodes.map((n) => <NodeCard key={n.id} node={n} snap={snap} />)}
+        {snap.nodes.map((n) => <NodeCard key={n.id} node={n} snap={snap} site={site} />)}
       </div>
       <ReplicaTable snap={snap} />
       <div className="cl-config">
-        <ClusterSettings s={s} />
-        <ScheduledEvents s={s} />
+        <ClusterSettings s={s} c={c} site={site} />
+        <ScheduledEvents c={c} site={site} />
       </div>
     </>
   );
@@ -115,7 +183,7 @@ function roleLabel(t: TFunction, role: string, r: ReplicaView): string {
   return t(`cluster.role.${role}`);
 }
 
-function NodeCard({ node, snap }: { node: ClusterNodeView; snap: ClusterSnapshot }) {
+function NodeCard({ node, snap, site }: { node: ClusterNodeView; snap: ClusterSnapshot; site: string | null }) {
   const { t } = useTranslation();
   const f = useFormat();
   const id = useId();
@@ -136,13 +204,13 @@ function NodeCard({ node, snap }: { node: ClusterNodeView; snap: ClusterSnapshot
       </dl>
       <div className="cl-actions" role="group" aria-label={t("cluster.nodeActions", { node: node.name })}>
         {node.state === "down"
-          ? <button type="button" className="ctl small" onClick={() => send("start", node.id)}>{t("cluster.start")}</button>
-          : <button type="button" className="ctl small" onClick={() => send("stop", node.id)}>{t("cluster.stop")}</button>}
-        <button type="button" className="ctl small" disabled={node.state === "down" || alone} onClick={() => send("isolate", node.id)}>{t("cluster.isolate")}</button>
+          ? <button type="button" className="ctl small" onClick={() => send("start", node.id, site)}>{t("cluster.start")}</button>
+          : <button type="button" className="ctl small" onClick={() => send("stop", node.id, site)}>{t("cluster.stop")}</button>}
+        <button type="button" className="ctl small" disabled={node.state === "down" || alone} onClick={() => send("isolate", node.id, site)}>{t("cluster.isolate")}</button>
         {raft && (
           <>
-            <button type="button" className="ctl small" onClick={() => send("grow", node.id)}>{t("cluster.grow")}</button>
-            <button type="button" className="ctl small" onClick={() => send("shrink", node.id)}>{t("cluster.shrink")}</button>
+            <button type="button" className="ctl small" onClick={() => send("grow", node.id, site)}>{t("cluster.grow")}</button>
+            <button type="button" className="ctl small" onClick={() => send("shrink", node.id, site)}>{t("cluster.shrink")}</button>
           </>
         )}
       </div>
@@ -194,10 +262,9 @@ function ReplicaTable({ snap }: { snap: ClusterSnapshot }) {
   );
 }
 
-function ClusterSettings({ s }: { s: Scenario }) {
+function ClusterSettings({ s, c, site }: { s: Scenario; c: ClusterSpec; site: string | null }) {
   const { t } = useTranslation();
   const v = s.rabbitmqVersion;
-  const c = s.cluster;
   const khepriOnly = !isAvailable("metadata.mnesia", v);
   const store = khepriOnly ? "khepri" : c.metadataStore === "khepri" && isAvailable("metadata.khepri", v) ? "khepri" : "mnesia";
   const storeOptions: Array<Option<"mnesia" | "khepri">> = [
@@ -213,36 +280,35 @@ function ClusterSettings({ s }: { s: Scenario }) {
       <h2 id="cl-set-h">{t("cluster.settings")}</h2>
       <SelectField
         label={t("cluster.metadataStore")} info="metadataStore" value={store} options={storeOptions} disabled={khepriOnly}
-        hint={khepriOnly ? t("cluster.khepriOnly") : undefined} onChange={(x) => setCluster((e) => { e.metadataStore = x; })}
+        hint={khepriOnly ? t("cluster.khepriOnly") : undefined} onChange={(x) => setCluster(site, (e) => { e.metadataStore = x; })}
       />
       <SelectField
         label={t("cluster.partitionHandling")} info="partitionHandling" value={c.partitionHandling} options={handlingOptions}
         disabled={store === "khepri"} hint={store === "khepri" ? t("cluster.khepriNoHandling") : undefined}
-        onChange={(x) => setCluster((e) => { e.partitionHandling = x; })}
+        onChange={(x) => setCluster(site, (e) => { e.partitionHandling = x; })}
       />
       <h3>{t("cluster.nodes")}</h3>
       <ul className="cl-nodelist">
         {c.nodes.map((n) => (
           <li key={n.id}>
-            <TextField label={t("cluster.nodeName")} mono value={n.name} onCommit={(x) => setNode(n.id, (e) => { e.name = x.trim() === "" ? e.name : x.trim(); })} />
-            <TextField label={t("cluster.az")} mono value={n.az ?? ""} placeholder={t("cluster.noAz")} onCommit={(x) => setNode(n.id, (e) => { e.az = x.trim() === "" ? null : x.trim(); })} />
-            <button type="button" className="ctl small danger" disabled={c.nodes.length <= 1} onClick={() => removeClusterNode(n.id)}>
+            <TextField label={t("cluster.nodeName")} mono value={n.name} onCommit={(x) => setNode(site, n.id, (e) => { e.name = x.trim() === "" ? e.name : x.trim(); })} />
+            <TextField label={t("cluster.az")} mono value={n.az ?? ""} placeholder={t("cluster.noAz")} onCommit={(x) => setNode(site, n.id, (e) => { e.az = x.trim() === "" ? null : x.trim(); })} />
+            <button type="button" className="ctl small danger" disabled={c.nodes.length <= 1} onClick={() => removeClusterNode(site, n.id)}>
               {t("cluster.removeNode", { node: n.name })}
             </button>
           </li>
         ))}
       </ul>
       <div className="row-actions">
-        <button type="button" className="ctl" disabled={c.nodes.length >= 9} onClick={() => addClusterNode()}>{t("cluster.addNode")}</button>
-        <button type="button" className="ctl" onClick={() => removeCluster()}>{t("cluster.removeCluster")}</button>
+        <button type="button" className="ctl" disabled={c.nodes.length >= 9} onClick={() => addClusterNode(site)}>{t("cluster.addNode")}</button>
+        <button type="button" className="ctl" onClick={() => removeCluster(site)}>{t("cluster.removeCluster")}</button>
       </div>
     </section>
   );
 }
 
-function ScheduledEvents({ s }: { s: Scenario }) {
+function ScheduledEvents({ c, site }: { c: ClusterSpec; site: string | null }) {
   const { t } = useTranslation();
-  const c = s.cluster;
   const actionOptions: Array<Option<ClusterAction>> = CLUSTER_ACTIONS.map((a) => ({ value: a, label: t(`cluster.action.${a}`) }));
   const nodeOptions: Array<Option<string>> = c.nodes.map((n) => ({ value: n.id, label: n.name }));
   return (
@@ -253,16 +319,16 @@ function ScheduledEvents({ s }: { s: Scenario }) {
         {c.events.map((e, i) => (
           // Events are kept sorted by time; the index is their identity in the editor.
           <li key={`${i}-${e.at}-${e.action}`}>
-            <NumberField label={t("cluster.at")} unit="ms" min={0} step={500} value={e.at} onCommit={(x) => setClusterEvent(i, (d) => { d.at = x ?? 0; })} />
-            <SelectField label={t("cluster.action")} value={e.action} options={actionOptions} onChange={(x) => setClusterEvent(i, (d) => { d.action = x; })} />
+            <NumberField label={t("cluster.at")} unit="ms" min={0} step={500} value={e.at} onCommit={(x) => setClusterEvent(site, i, (d) => { d.at = x ?? 0; })} />
+            <SelectField label={t("cluster.action")} value={e.action} options={actionOptions} onChange={(x) => setClusterEvent(site, i, (d) => { d.action = x; })} />
             {e.action !== "heal" && (
-              <SelectField label={t("cluster.node")} value={e.node ?? c.nodes[0]?.id ?? ""} options={nodeOptions} onChange={(x) => setClusterEvent(i, (d) => { d.node = x; })} />
+              <SelectField label={t("cluster.node")} value={e.node ?? c.nodes[0]?.id ?? ""} options={nodeOptions} onChange={(x) => setClusterEvent(site, i, (d) => { d.node = x; })} />
             )}
-            <button type="button" className="ctl small" onClick={() => removeClusterEvent(i)}>{t("cluster.removeEvent")}</button>
+            <button type="button" className="ctl small" onClick={() => removeClusterEvent(site, i)}>{t("cluster.removeEvent")}</button>
           </li>
         ))}
       </ol>
-      <button type="button" className="ctl" onClick={() => addClusterEvent()}>{t("cluster.addEvent")}</button>
+      <button type="button" className="ctl" onClick={() => addClusterEvent(site)}>{t("cluster.addEvent")}</button>
     </section>
   );
 }

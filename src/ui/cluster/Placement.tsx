@@ -1,7 +1,8 @@
 /** Inspector sections for the cluster: where a queue lives and which node a client connects to. */
 import { useTranslation } from "react-i18next";
 import { isAvailable } from "../../engine/features";
-import { LEADER_LOCATORS, type LeaderLocator, type ConsumerSpec, type ProducerSpec, type QueueSpec, type Scenario } from "../../engine/scenario";
+import { LEADER_LOCATORS, type LeaderLocator, type ClusterSpec, type ConsumerSpec, type ProducerSpec, type QueueSpec, type Scenario, defaultCluster, siteOf } from "../../engine/scenario";
+import { clusterSpecOf } from "./edit";
 import { InfoTip } from "../InfoTip";
 import { useSim } from "../simStore";
 import { update } from "../topology/editor";
@@ -20,15 +21,22 @@ function Sec({ title, info, children }: { title: string; info: string; children:
   );
 }
 
-function nodeOptions(s: Scenario, t: (k: string) => string): Array<Option<string>> {
-  return [{ value: "", label: t("cluster.firstNode") }, ...s.cluster.nodes.map((n) => ({ value: n.id, label: n.name }))];
+function nodeOptions(c: ClusterSpec, t: (k: string) => string): Array<Option<string>> {
+  return [{ value: "", label: t("cluster.firstNode") }, ...c.nodes.map((n) => ({ value: n.id, label: n.name }))];
+}
+
+/** The cluster an entity lives in. */
+function homeCluster(s: Scenario, id: string): { site: string | null; c: ClusterSpec } {
+  const site = siteOf(s, id);
+  return { site, c: clusterSpecOf(s, site) ?? defaultCluster() };
 }
 
 export function QueuePlacement({ q, s }: { q: QueueSpec; s: Scenario }) {
   const { t } = useTranslation();
-  const cluster = useSim((st) => st.snap?.cluster ?? null);
+  const { site, c } = homeCluster(s, q.id);
+  const cluster = useSim((st) => (site === null ? st.snap?.cluster : st.snap?.sites[site]?.cluster) ?? null);
   const live = cluster?.replicas.filter((r) => r.queueId === q.id);
-  if (s.cluster.nodes.length === 0) return null;
+  if (c.nodes.length === 0) return null;
   const v = s.rabbitmqVersion;
   const set = (fn: (e: QueueSpec) => void): void => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) fn(e); });
   const raft = q.type === "quorum" || q.type === "stream" || q.type === "super-stream";
@@ -40,11 +48,11 @@ export function QueuePlacement({ q, s }: { q: QueueSpec; s: Scenario }) {
   }));
   const mirrorOptions: Array<Option<MirrorMode>> = MIRROR_MODES.map((m) => ({ value: m, label: t(`cluster.mirror.${m}`) }));
   const mode: MirrorMode = q.mirroring?.mode ?? "none";
-  const name = (id: string): string => s.cluster.nodes.find((n) => n.id === id)?.name ?? id;
+  const name = (id: string): string => c.nodes.find((n) => n.id === id)?.name ?? id;
   return (
     <Sec title={t("cluster.placement")} info="placement">
       <SelectField
-        label={raft ? t("cluster.declaredOn") : t("cluster.queueNode")} value={q.node ?? ""} options={nodeOptions(s, t)}
+        label={raft ? t("cluster.declaredOn") : t("cluster.queueNode")} value={q.node ?? ""} options={nodeOptions(c, t)}
         onChange={(x) => set((e) => { e.node = x === "" ? null : x; })}
       />
       <SelectField
@@ -53,8 +61,8 @@ export function QueuePlacement({ q, s }: { q: QueueSpec; s: Scenario }) {
       />
       {raft && (
         <NumberField
-          label={q.type === "quorum" ? t("cluster.groupSize") : t("cluster.clusterSize")} info="replicas" min={1} max={s.cluster.nodes.length} nullable
-          placeholder={t("insp.defaultIs", { value: q.type === "quorum" ? String(Math.min(3, s.cluster.nodes.length)) : String(s.cluster.nodes.length) })}
+          label={q.type === "quorum" ? t("cluster.groupSize") : t("cluster.clusterSize")} info="replicas" min={1} max={c.nodes.length} nullable
+          placeholder={t("insp.defaultIs", { value: q.type === "quorum" ? String(Math.min(3, c.nodes.length)) : String(c.nodes.length) })}
           value={q.replicas} onCommit={(x) => set((e) => { e.replicas = x; })}
         />
       )}
@@ -75,7 +83,7 @@ export function QueuePlacement({ q, s }: { q: QueueSpec; s: Scenario }) {
             <>
               {q.mirroring.mode === "exactly" && (
                 <NumberField
-                  label={t("cluster.haParams")} min={1} max={s.cluster.nodes.length} value={q.mirroring.count}
+                  label={t("cluster.haParams")} min={1} max={c.nodes.length} value={q.mirroring.count}
                   onCommit={(x) => set((e) => { if (e.mirroring) e.mirroring.count = x ?? 2; })}
                 />
               )}
@@ -106,7 +114,8 @@ export function QueuePlacement({ q, s }: { q: QueueSpec; s: Scenario }) {
 export function ClientConnection({ client, kind, s }: { client: ProducerSpec | ConsumerSpec; kind: "producer" | "consumer"; s: Scenario }) {
   const { t } = useTranslation();
   const live = useSim((st) => (kind === "producer" ? st.snap?.producers[client.id] : st.snap?.consumers[client.id]));
-  if (s.cluster.nodes.length === 0) return null;
+  const { c } = homeCluster(s, client.id);
+  if (c.nodes.length === 0) return null;
   const set = (fn: (e: ProducerSpec | ConsumerSpec) => void): void => update((d) => {
     const list: Array<ProducerSpec | ConsumerSpec> = kind === "producer" ? d.clients.producers : d.clients.consumers;
     const e = list.find((y) => y.id === client.id);
@@ -117,11 +126,24 @@ export function ClientConnection({ client, kind, s }: { client: ProducerSpec | C
   return (
     <Sec title={t("cluster.connection")} info="clientNode">
       <p className="note" role="status">
-        {node === null ? t("cluster.disconnected") : t("cluster.connectedTo", { node: s.cluster.nodes.find((n) => n.id === node)?.name ?? node })}
+        {node === null ? t("cluster.disconnected") : t("cluster.connectedTo", { node: c.nodes.find((n) => n.id === node)?.name ?? node })}
         {waiting ? ` ${t("cluster.waiting")}` : ""}
       </p>
-      <SelectField label={t("cluster.connectTo")} value={client.node ?? ""} options={nodeOptions(s, t)} onChange={(x) => set((e) => { e.node = x === "" ? null : x; })} />
+      <SelectField label={t("cluster.connectTo")} value={client.node ?? ""} options={nodeOptions(c, t)} onChange={(x) => set((e) => { e.node = x === "" ? null : x; })} />
       <CheckField label={t("cluster.reconnect")} checked={client.reconnect} onChange={(x) => set((e) => { e.reconnect = x; })} />
     </Sec>
+  );
+}
+
+/** Which cluster an exchange, queue or unconnected client belongs to (only with further clusters). */
+export function SiteField({ s, value, onChange }: { s: Scenario; value: string | null; onChange: (site: string | null) => void }) {
+  const { t } = useTranslation();
+  if (s.sites.length === 0) return null;
+  const options: Array<Option<string>> = [{ value: "", label: t("cluster.main") }, ...s.sites.map((x) => ({ value: x.id, label: x.name }))];
+  return (
+    <SelectField
+      label={t("insp.cluster")} info="sites" value={value ?? ""} options={options} hint={t("insp.clusterHint")}
+      onChange={(v) => onChange(v === "" ? null : v)}
+    />
   );
 }

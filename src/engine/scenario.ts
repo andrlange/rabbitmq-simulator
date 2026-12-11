@@ -31,6 +31,8 @@ export interface ExchangeSpec {
   hashProperty: HashProperty | null;
   /** Recent history exchange: messages kept (x-recent-history-length), or null for the default 20. */
   historyLength: number | null;
+  /** Cluster this belongs to: a site id, or null for the main cluster. */
+  site: string | null;
 }
 
 export const HASH_PROPERTIES = ["message_id", "correlation_id", "timestamp"] as const;
@@ -88,6 +90,8 @@ export interface QueueSpec {
   azPlacement: boolean;
   /** Classic mirrored queues (≤3.13), set by a policy: ha-mode, ha-params, ha-sync-mode. */
   mirroring: Mirroring | null;
+  /** Cluster this belongs to: a site id, or null for the main cluster. */
+  site: string | null;
 }
 
 export const LEADER_LOCATORS = ["client-local", "balanced"] as const;
@@ -169,6 +173,8 @@ export interface ProducerSpec {
   txSize: number | null;
   /** Share of transactions rolled back instead of committed (0 to 1). */
   txRollback: number;
+  /** Cluster this belongs to: a site id, or null for the main cluster. */
+  site: string | null;
 }
 
 export interface ConsumerSpec {
@@ -235,6 +241,8 @@ export interface ConsumerSpec {
   deferMs: number;
   /** onFailure "defer": the consumer claims its deferred message after this many ms, or never (null). */
   claimAfterMs: number | null;
+  /** Cluster this belongs to: a site id, or null for the main cluster. */
+  site: string | null;
 }
 
 /**
@@ -300,8 +308,33 @@ export interface Scenario {
   broker: BrokerSpec;
   links: LinkSpec[];
   cluster: ClusterSpec;
-  /** Policies and operator policies of the vhost. */
+  /** Policies and operator policies of the vhost (every cluster gets the same). */
   policies: PolicySpec[];
+  /** Further clusters next to the main one, connected by shovels and federation. */
+  sites: SiteSpec[];
+  /** WAN outages between clusters, played at fixed times. */
+  wanEvents: WanEventSpec[];
+}
+
+/**
+ * A further cluster. Its exchanges, queues and clients are separate from the main cluster's;
+ * only shovels and federation links cross. It shares version, broker settings and policies
+ * with the main cluster (a modelling simplification the UI states).
+ */
+export interface SiteSpec {
+  id: string;
+  name: string;
+  cluster: ClusterSpec;
+}
+
+export const WAN_ACTIONS = ["disconnect", "connect"] as const;
+export type WanAction = (typeof WAN_ACTIONS)[number];
+
+/** Cuts or restores the network between one cluster (site id, or null for main) and all others. */
+export interface WanEventSpec {
+  at: number;
+  action: WanAction;
+  site: string | null;
 }
 
 /**
@@ -397,6 +430,8 @@ export function emptyScenario(version: Version = LATEST_VERSION): Scenario {
     links: [],
     cluster: defaultCluster(),
     policies: [],
+    sites: [],
+    wanEvents: [],
   };
 }
 
@@ -409,7 +444,7 @@ export function nodeKind(s: Scenario, id: string): NodeKind | null {
 }
 
 export function defaultExchange(id: string, name: string): ExchangeSpec {
-  return { id, name, type: "direct", durable: true, internal: false, alternateExchange: null, delayedType: "direct", hashHeader: null, hashProperty: null, historyLength: null };
+  return { id, name, type: "direct", durable: true, internal: false, alternateExchange: null, delayedType: "direct", hashHeader: null, hashProperty: null, historyLength: null, site: null };
 }
 
 export function defaultQueue(id: string, name: string): QueueSpec {
@@ -418,7 +453,7 @@ export function defaultQueue(id: string, name: string): QueueSpec {
     maxPriority: null, deadLetterExchange: null, deadLetterRoutingKey: null, lazy: false, singleActiveConsumer: false,
     deliveryLimit: null, deadLetterStrategy: "at-most-once", delayedRetry: null, consumerTimeout: null,
     maxAge: null, maxSegmentSizeBytes: null, partitions: ["0", "1", "2"], initialOffset: null, extraArguments: {},
-    node: null, leaderLocator: "client-local", replicas: null, azPlacement: false, mirroring: null,
+    node: null, leaderLocator: "client-local", replicas: null, azPlacement: false, mirroring: null, site: null,
   };
 }
 
@@ -426,7 +461,7 @@ export function defaultProducer(id: string, name: string): ProducerSpec {
   return {
     id, name, exchange: null, routingKeys: [""], pattern: "constant", rate: 1, burstSize: 10, burstIntervalMs: 5000,
     limit: null, bodySize: 1024, persistent: true, priority: null, expiration: null, headers: {}, mandatory: false, confirms: true, delayMs: null,
-    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, webSocket: false, node: null, reconnect: true, replyTo: null, txSize: null, txRollback: 0,
+    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, webSocket: false, node: null, reconnect: true, replyTo: null, txSize: null, txRollback: 0, site: null,
   };
 }
 
@@ -435,7 +470,7 @@ export function defaultConsumer(id: string, name: string): ConsumerSpec {
     id, name, queue: null, prefetch: 10, autoAck: false, processingMs: 500, processing: "fixed",
     failureRate: 0, onFailure: "requeue", priority: 0, active: true,
     offset: "default", offsetValue: 0, filters: [], matchUnfiltered: false, group: null, singleActive: false, trackOffsets: false,
-    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, webSocket: false, sessionExpirySec: null, amqpFilter: "none", propertyFilter: {}, sqlFilter: "", node: null, reconnect: true, reply: false, exclusive: false, globalQos: false, deferMs: 10000, claimAfterMs: 3000,
+    protocol: "amqp091", subscribeTo: null, topicFilters: ["#"], mqttQos: 1, webSocket: false, sessionExpirySec: null, amqpFilter: "none", propertyFilter: {}, sqlFilter: "", node: null, reconnect: true, reply: false, exclusive: false, globalQos: false, deferMs: 10000, claimAfterMs: 3000, site: null,
   };
 }
 
@@ -599,6 +634,12 @@ export function parseScenario(input: unknown): ParseResult {
 
   const topo = isObj(input["topology"]) ? input["topology"] : {};
   const clients = isObj(input["clients"]) ? input["clients"] : {};
+  const sites = sitesOf(input["sites"]);
+  const siteIds = new Set(sites.map((x) => x.id));
+  const siteRef = (o: Obj): string | null => {
+    const v = o["site"];
+    return typeof v === "string" && siteIds.has(v) ? v : null;
+  };
   const ids = new Set<string>();
   const takeId = (o: Obj): string | null => {
     const id = o["id"];
@@ -616,7 +657,7 @@ export function parseScenario(input: unknown): ParseResult {
       durable: bool(o, "durable", true), internal: bool(o, "internal", false), alternateExchange: strOrNull(o, "alternateExchange"),
       delayedType: oneOf(o["delayedType"], CORE_EXCHANGE_TYPES, "direct"), hashHeader: strOrNull(o, "hashHeader"),
       hashProperty: o["hashProperty"] === null ? null : (HASH_PROPERTIES.find((h) => h === o["hashProperty"]) ?? null),
-      historyLength: intOrNull(o, "historyLength", 1),
+      historyLength: intOrNull(o, "historyLength", 1), site: siteRef(o),
     });
   }
   const queues: QueueSpec[] = [];
@@ -639,6 +680,7 @@ export function parseScenario(input: unknown): ParseResult {
       initialOffset: o["initialOffset"] === "first" || o["initialOffset"] === "last" || o["initialOffset"] === "next" ? o["initialOffset"] : null,
       node: strOrNull(o, "node"), leaderLocator: oneOf(o["leaderLocator"], LEADER_LOCATORS, "client-local"),
       replicas: intOrNull(o, "replicas", 1), azPlacement: bool(o, "azPlacement", false), mirroring: mirroringOf(o["mirroring"]),
+      site: siteRef(o),
     });
   }
   const producers: ProducerSpec[] = [];
@@ -656,7 +698,7 @@ export function parseScenario(input: unknown): ParseResult {
       filterValues: stringsOf(o["filterValues"], []), superStreamRouting: o["superStreamRouting"] === "key" ? "key" : "hash",
       protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), mqttQos: o["mqttQos"] === 0 ? 0 : 1, webSocket: bool(o, "webSocket", false),
       node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true), replyTo: strOrNull(o, "replyTo"),
-      txSize: intOrNull(o, "txSize", 1), txRollback: num(o, "txRollback", 0, 0, 1),
+      txSize: intOrNull(o, "txSize", 1), txRollback: num(o, "txRollback", 0, 0, 1), site: siteRef(o),
     });
   }
   const consumers: ConsumerSpec[] = [];
@@ -680,6 +722,7 @@ export function parseScenario(input: unknown): ParseResult {
       node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true), reply: bool(o, "reply", false),
       exclusive: bool(o, "exclusive", false), globalQos: bool(o, "globalQos", false),
       deferMs: Math.trunc(num(o, "deferMs", 10000, 1, 86400000)), claimAfterMs: o["claimAfterMs"] === null ? null : intOrNull(o, "claimAfterMs") ?? 3000,
+      site: siteRef(o),
     });
   }
 
@@ -727,8 +770,84 @@ export function parseScenario(input: unknown): ParseResult {
       links: linksOf(input["links"], new Set(exchanges.map((x) => x.id)), new Set(queues.map((q) => q.id))),
       cluster: clusterOf(input["cluster"]),
       policies: policiesOf(input["policies"]),
+      sites,
+      wanEvents: wanEventsOf(input["wanEvents"], siteIds),
     },
   };
+}
+
+function sitesOf(v: unknown): SiteSpec[] {
+  const out: SiteSpec[] = [];
+  for (const o of list(v)) {
+    const id = o["id"];
+    if (typeof id !== "string" || id === "" || out.some((x) => x.id === id)) continue;
+    out.push({ id, name: str(o, "name", id), cluster: clusterOf(o["cluster"]) });
+  }
+  return out;
+}
+
+function wanEventsOf(v: unknown, siteIds: ReadonlySet<string>): WanEventSpec[] {
+  const out: WanEventSpec[] = [];
+  for (const o of list(v)) {
+    const site = o["site"];
+    if (site !== null && !(typeof site === "string" && siteIds.has(site))) continue;
+    out.push({ at: Math.trunc(num(o, "at", 0, 0)), action: oneOf(o["action"], WAN_ACTIONS, "disconnect"), site });
+  }
+  return out.toSorted((a, b) => a.at - b.at);
+}
+
+/**
+ * The part of a scenario that belongs to one cluster (site id, or null for the main cluster).
+ * Bindings between clusters are left out (they cannot exist); links stay with their source.
+ * Every cluster keeps the scenario's version, broker settings and policies.
+ */
+export function scenarioForSite(s: Scenario, site: string | null): Scenario {
+  if (s.sites.length === 0 && site === null) return s;
+  const mine = (id: string): boolean => siteOf(s, id) === site;
+  const i = site === null ? 0 : s.sites.findIndex((x) => x.id === site) + 1;
+  return {
+    ...s,
+    seed: site === null ? s.seed : (s.seed + 7919 * i) >>> 0,
+    topology: {
+      exchanges: s.topology.exchanges.filter((x) => x.site === site),
+      queues: s.topology.queues.filter((q) => q.site === site),
+      bindings: s.topology.bindings.filter((b) => mine(b.source) && mine(b.destination)),
+    },
+    clients: { producers: s.clients.producers.filter((p) => mine(p.id)), consumers: s.clients.consumers.filter((c) => mine(c.id)) },
+    links: s.links.filter((l) => mine(l.source)),
+    cluster: site === null ? s.cluster : (s.sites.find((x) => x.id === site)?.cluster ?? defaultCluster()),
+    sites: [],
+    wanEvents: [],
+  };
+}
+
+/** Host name used for a cluster in exported URIs. */
+export function siteHost(s: Scenario, site: string | null): string {
+  const name = site === null ? "main" : (s.sites.find((x) => x.id === site)?.name ?? site);
+  return name.toLowerCase().replace(/[^a-z0-9.-]+/g, "-").replace(/^-+|-+$/g, "") || "cluster";
+}
+
+/**
+ * Cluster an entity belongs to. Clients follow what they connect to; only clients that connect
+ * to nothing in particular (the default exchange, nothing yet) use their own setting.
+ */
+export function siteOf(s: Scenario, id: string): string | null {
+  const x = s.topology.exchanges.find((e) => e.id === id);
+  if (x) return x.site;
+  const q = s.topology.queues.find((e) => e.id === id);
+  if (q) return q.site;
+  const p = s.clients.producers.find((e) => e.id === id);
+  if (p) return p.exchange !== null && p.exchange !== DEFAULT_EXCHANGE_ID ? siteOf(s, p.exchange) : p.site;
+  const c = s.clients.consumers.find((e) => e.id === id);
+  if (c) {
+    const target = isMqtt(c.protocol) ? c.subscribeTo : c.queue;
+    return target !== null ? siteOf(s, target) : c.site;
+  }
+  const b = s.topology.bindings.find((e) => e.id === id);
+  if (b) return siteOf(s, b.source);
+  const l = s.links.find((e) => e.id === id);
+  if (l) return siteOf(s, l.source);
+  return null;
 }
 
 function policiesOf(v: unknown): PolicySpec[] {

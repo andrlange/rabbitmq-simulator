@@ -29,7 +29,7 @@ import {
   isSuperStream,
 } from "../../engine/scenario";
 import { type MessageView, type StreamView, formatHeaderValue } from "../../engine/simulation";
-import { ClientConnection, QueuePlacement } from "../cluster/Placement";
+import { ClientConnection, QueuePlacement, SiteField } from "../cluster/Placement";
 import { InfoTip } from "../InfoTip";
 import { simSend, useSim } from "../simStore";
 import { addLink, align, canConnect, connect, linkKindsFor, removeEdge, removeNode, renameQueue, select, update, useEditor } from "./editor";
@@ -210,6 +210,7 @@ function ExchangeInspector({ x, s }: { x: ExchangeSpec; s: Scenario }) {
     <>
       <Section title={t("insp.settings")}>
         <TextField label={t("insp.name")} value={x.name} mono onCommit={(v) => set((e) => { e.name = v; })} />
+        <SiteField s={s} value={x.site} onChange={(v) => set((e) => { e.site = v; })} />
         <SelectField
           label={t("insp.exchangeType")} info={`exchange.${x.type}`} value={x.type}
           options={EXCHANGE_TYPES.map((v) => ({ value: v, label: v, disabledReason: exchangeTypeGate(t, v, s.rabbitmqVersion) }))}
@@ -496,6 +497,7 @@ function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
       </Section>
       <Section title={t("insp.settings")}>
         <TextField label={t("insp.name")} hint={t("insp.queueNameHint")} value={q.name} mono onCommit={(n) => renameQueue(q.id, n)} />
+        <SiteField s={s} value={q.site} onChange={(site) => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) { e.site = site; e.node = null; } })} />
         <SelectField
           label={t("insp.queueType")} info={`queue.${q.type}`} value={q.type} options={typeOptions}
           onChange={(o) => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) changeQueueType(e, o, d); })}
@@ -655,6 +657,7 @@ function StreamInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
       </Section>
       <Section title={t("insp.settings")}>
         <TextField label={t("insp.name")} hint={t("insp.streamNameHint")} value={q.name} mono onCommit={(n) => renameQueue(q.id, n)} />
+        <SiteField s={s} value={q.site} onChange={(site) => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) { e.site = site; e.node = null; } })} />
         <SelectField
           label={t("insp.queueType")} info={`queue.${q.type}`} value={q.type} options={queueTypeOptions(t, v)}
           onChange={(o) => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) changeQueueType(e, o, d); })}
@@ -720,6 +723,7 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
       </Section>
       <Section title={t("insp.settings")}>
         <TextField label={t("insp.name")} value={p.name} onCommit={(v) => set((e) => { e.name = v; })} />
+        {(p.exchange === null || p.exchange === DEFAULT_EXCHANGE_ID) && <SiteField s={s} value={p.site} onChange={(v) => set((e) => { e.site = v; e.node = null; })} />}
         <SelectField
           label={t("insp.protocol")} info={`protocol.${p.protocol}`} value={p.protocol} options={protocolOptions(t, s.rabbitmqVersion)}
           onChange={(v) => set((e) => { e.protocol = v; })}
@@ -869,6 +873,7 @@ function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
       </Section>
       <Section title={t("insp.settings")}>
         <TextField label={t("insp.name")} value={c.name} onCommit={(v) => set((e) => { e.name = v; })} />
+        {c.queue === null && c.subscribeTo === null && <SiteField s={s} value={c.site} onChange={(v) => set((e) => { e.site = v; e.node = null; })} />}
         <SelectField
           label={t("insp.protocol")} info={`protocol.${c.protocol}`} value={c.protocol} options={protocolOptions(t, version)}
           onChange={(v) => set((e) => { e.protocol = v; })}

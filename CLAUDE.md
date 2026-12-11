@@ -217,7 +217,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [x] Recent history exchange
 - [x] Shovel (dynamic; ack modes, delete-after) and federation (exchange with max-hops, queue), modelled inside
   one vhost; `definitions.json` import/export as parameters and policies
-- [ ] Links between simulated clusters (needs M5)
+- [x] Links between simulated clusters (shovel and federation across clusters, WAN outages)
 - [x] Flow control: memory/disk alarms with `connection.blocked`, max message size (≥3.8; 16 MiB default ≥4.0),
   vhost limits (max queues, max connections ≥3.7)
 - [ ] Credit flow (internal back pressure, throughput mode only)
@@ -239,7 +239,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [x] Cluster view (node columns, replica table, settings, scheduled failures), placement in the inspector,
   canvas badges; demos: quorum failover, network partition, classic queue on a failed node, classic mirrored,
   stream replicas
-- [ ] Several clusters side by side (federation/shovel between them)
+- [x] Several clusters side by side (federation/shovel between them)
 - [x] Exclusive queues bound to the declaring connection (needs connections, see M1)
 
 ### Cross-cutting

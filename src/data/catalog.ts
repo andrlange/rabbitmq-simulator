@@ -829,6 +829,65 @@ export const CATALOG: CatalogEntry[] = [
       return b.done();
     },
   },
+  {
+    id: "dr-shovel", area: "cluster", requires: ["plugin.shovel", "queue.quorum"],
+    title: { en: "Disaster recovery site with a shovel", de: "Ausweich-Rechenzentrum mit Shovel" },
+    summary: {
+      en: "A fanout exchange in the main cluster feeds local processing and an outbox; a shovel moves the outbox into a second cluster in another data centre. The WAN between them fails from 6 s to 14 s.",
+      de: "Ein Fanout Exchange im Hauptcluster versorgt die lokale Verarbeitung und eine Outbox; eine Shovel bringt die Outbox in einen zweiten Cluster in einem anderen Rechenzentrum. Das WAN dazwischen fällt von 6 s bis 14 s aus.",
+    },
+    watch: {
+      en: "During the outage the shovel stops and the outbox grows; afterwards it catches up. Both clusters have their own nodes (cluster view) and their own queue named orders.",
+      de: "Während des Ausfalls stoppt die Shovel und die Outbox wächst; danach holt sie auf. Beide Cluster haben eigene Nodes (Cluster-Ansicht) und eine eigene Queue namens orders.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Disaster recovery site with a shovel");
+      b.cluster(["dc1-a", "dc1-b", "dc1-c"]);
+      const dr = b.site("dc2", ["dc2-a", "dc2-b", "dc2-c"]);
+      const orders = b.exchange("orders", "fanout");
+      b.producer("shop", orders, { rate: 4 });
+      const work = b.queue("orders", { type: "quorum" });
+      b.bind(orders, work);
+      b.consumer("fulfilment", work, { processingMs: 150, prefetch: 10 });
+      const outbox = b.queue("dr-outbox", { type: "quorum" });
+      b.bind(orders, outbox);
+      const replica = b.queue("orders", { type: "quorum", site: dr });
+      b.consumer("dr-archive", replica, { processingMs: 50, prefetch: 20 });
+      b.link("shovel", outbox, replica, { name: "orders-to-dc2", latencyMs: 40 });
+      b.wan(6000, "disconnect", dr);
+      b.wan(14000, "connect", dr);
+      return b.done();
+    },
+  },
+  {
+    id: "federated-regions", area: "cluster", requires: ["plugin.federation"],
+    title: { en: "Regional clusters with federation", de: "Regionale Cluster mit Federation" },
+    summary: {
+      en: "A central cluster publishes price updates; clusters in two regions federate the exchange and only receive the routing keys their own bindings ask for.",
+      de: "Ein zentraler Cluster veröffentlicht Preisänderungen; Cluster in zwei Regionen föderieren den Exchange und bekommen nur die Routing Keys, die ihre eigenen Bindings verlangen.",
+    },
+    watch: {
+      en: "Each region gets only its own prices (eu.# or us.#). The upstream queues of the federation live in the central cluster; when the WAN of eu fails at 5 s, they buffer until it is back at 10 s.",
+      de: "Jede Region bekommt nur ihre eigenen Preise (eu.# oder us.#). Die Upstream-Queues der Federation liegen im zentralen Cluster; fällt das WAN von eu bei 5 s aus, puffern sie, bis es bei 10 s zurück ist.",
+    },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Regional clusters with federation");
+      const eu = b.site("eu");
+      const us = b.site("us");
+      const prices = b.exchange("prices", "topic");
+      b.producer("pricing", prices, { routingKeys: ["eu.fx", "us.fx", "eu.rates", "us.rates"], rate: 4 });
+      for (const [site, region] of [[eu, "eu"], [us, "us"]] as const) {
+        const local = b.exchange("prices", "topic", { site });
+        const q = b.queue(`${region}-desk`, { site });
+        b.bind(local, q, `${region}.#`);
+        b.consumer(`${region}-traders`, q, { processingMs: 100, prefetch: 10 });
+        b.link("federation-exchange", prices, local, { name: `prices-${region}`, latencyMs: 60 });
+      }
+      b.wan(5000, "disconnect", eu);
+      b.wan(10000, "connect", eu);
+      return b.done();
+    },
+  },
 ];
 
 export function catalogText(text: Localized, lang: "en" | "de" | "es" | "it" | "fr" | "nl"): string {

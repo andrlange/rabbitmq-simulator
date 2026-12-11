@@ -6,6 +6,7 @@ import { useSim } from "../simStore";
 import { select, useEditor } from "./editor";
 import { traceText, useFormat } from "./format";
 import { useProblems } from "./problems";
+import type { TraceEvent } from "../../engine/simulation";
 
 const TABS = ["trace", "metrics", "problems"] as const;
 type Tab = (typeof TABS)[number];
@@ -18,7 +19,10 @@ function Trace() {
   const [filter, setFilter] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const rows = (filter === "" ? trace : trace.filter((e) => `#${e.messageId ?? ""} ${traceText(t, e)}`.toLowerCase().includes(filter.toLowerCase()))).slice(-TRACE_ROWS);
+  const sites = useEditor((st) => st.scenario.sites);
+  // With further clusters each event names its cluster.
+  const where = (e: TraceEvent): string => (sites.length === 0 ? "" : e.site === undefined ? t("cluster.main") : (sites.find((x) => x.id === e.site)?.name ?? e.site));
+  const rows = (filter === "" ? trace : trace.filter((e) => `#${e.messageId ?? ""} ${where(e)} ${traceText(t, e)}`.toLowerCase().includes(filter.toLowerCase()))).slice(-TRACE_ROWS);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -42,7 +46,7 @@ function Trace() {
                 <tr key={e.seq} className={`t-${e.type}`}>
                   <td>{f.time(e.time)}</td>
                   <td>{e.messageId === null ? "" : `#${e.messageId}`}</td>
-                  <td>{traceText(t, e)}</td>
+                  <td>{sites.length > 0 && <span className="trace-site">{where(e)}</span>}{traceText(t, e)}</td>
                 </tr>
               ))}
             </tbody>

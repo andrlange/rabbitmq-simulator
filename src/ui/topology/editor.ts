@@ -17,6 +17,7 @@ import {
   isMqtt,
   type LinkKind,
   nodeKind,
+  siteOf,
 } from "../../engine/scenario";
 import type { Version } from "../../engine/version";
 
@@ -139,6 +140,10 @@ export function addNode(kind: NodeKind, at: Point, queueType: QueueType = "class
       default:
         break;
     }
+    if (d.sites.length > 0) {
+      const site = siteAt(d, at);
+      for (const e of [...d.topology.exchanges, ...d.topology.queues, ...d.clients.producers, ...d.clients.consumers]) if (e.id === id) e.site = site;
+    }
     d.layout[id] = { x: Math.round(at.x), y: Math.round(at.y) };
   });
   select({ type: "node", id });
@@ -213,9 +218,30 @@ export function addLink(kind: LinkKind, source: string, destination: string): vo
   select({ type: "edge", id: `l:${id}` });
 }
 
+/** A client not connected to anything yet joins the cluster of whatever it connects to. */
+function unconnectedClient(s: Scenario, id: string): boolean {
+  const p = s.clients.producers.find((x) => x.id === id);
+  if (p) return p.exchange === null;
+  const c = s.clients.consumers.find((x) => x.id === id);
+  return c !== undefined && c.queue === null && c.subscribeTo === null;
+}
+
+/** Cluster of the node nearest to a point (new nodes join the cluster they are dropped into). */
+function siteAt(s: Scenario, at: Point): string | null {
+  let best: string | null = null;
+  let dist = Infinity;
+  for (const [id, p] of Object.entries(s.layout)) {
+    const d = (p.x - at.x) ** 2 + (p.y - at.y) ** 2;
+    if (d < dist) { dist = d; best = id; }
+  }
+  return best === null ? null : siteOf(s, best);
+}
+
 /** Can a drag from `source` to `target` create something meaningful? */
 export function canConnect(s: Scenario, source: string, target: string): boolean {
   if (source === target) return false;
+  // Separate clusters share nothing: only shovels and federation cross (see linkKindsFor).
+  if (s.sites.length > 0 && siteOf(s, source) !== siteOf(s, target) && !unconnectedClient(s, source) && !unconnectedClient(s, target)) return false;
   const a = nodeKind(s, source);
   const b = nodeKind(s, target);
   const typeOf = (id: string): string | undefined => s.topology.queues.find((q) => q.id === id)?.type;
@@ -256,6 +282,7 @@ export function connect(source: string, target: string): ConnectResult {
       if (b === "exchange" || tq?.type === "super-stream") p.exchange = target;
       else {
         p.exchange = DEFAULT_EXCHANGE_ID;
+        p.site = tq?.site ?? null;
         p.routingKeys = [d.topology.queues.find((q) => q.id === target)?.name ?? ""];
       }
       created = { type: "node", id: source };

@@ -77,6 +77,10 @@ export function traceText(t: TFunction, e: TraceEvent): string {
     case "link-transferred": return t("trace.linkTransferred", { link: p["link"], from: p["from"], to: p["to"] });
     case "link-dropped": return t("trace.linkDropped", { link: p["link"], hops: p["hops"] });
     case "link-done": return t("trace.linkDone", { link: p["link"], count: p["count"] });
+    case "link-disconnected": return t("trace.linkDisconnected", { link: p["link"] });
+    case "link-connected": return t("trace.linkConnected", { link: p["link"] });
+    case "wan-disconnected": return t("trace.wanDisconnected", { cluster: p["cluster"] === "" ? t("cluster.main") : p["cluster"] });
+    case "wan-connected": return t("trace.wanConnected", { cluster: p["cluster"] === "" ? t("cluster.main") : p["cluster"] });
     case "link-error": return t("trace.linkError", { link: p["link"] });
     case "node-state": return t(`trace.node.${String(p["state"])}`, { node: p["node"], cause: t(`cluster.cause.${String(p["cause"])}`) });
     case "partition": return Number(p["count"]) > 1 ? t("trace.partition", { groups: p["groups"] }) : t("trace.healed");

@@ -348,3 +348,15 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
 /* A queue the broker deleted (x-expires, auto-delete, exclusive): dashed outline, dimmed tube. */
 .n-queue.deleted { border-style: dashed; }
 .n-queue.deleted .q-tube { opacity: 0.45; }
+
+/* Cluster frames (several clusters side by side); drawn behind the nodes, never interactive. */
+.react-flow__viewport-portal { z-index: 0; }
+.site-frame {
+  position: absolute; left: 0; top: 0; pointer-events: none;
+  border: 1px dashed var(--line-strong); border-radius: var(--r-ctl);
+}
+.site-frame-label {
+  position: absolute; left: 0.75rem; top: 0.35rem;
+  font-size: 0.8125rem; font-weight: 600; color: var(--ink-2);
+}
+.trace-site { display: inline-block; min-width: 6rem; margin-right: 0.5rem; color: var(--ink-2); font-weight: 600; }
