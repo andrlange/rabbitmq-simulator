@@ -1154,5 +1154,19 @@
   "trace.jumpTo": "Revenir à {{time}}",
   "sim.jumped": "Retour à {{time}}.",
   "sim.timeTravel": "Temps simulé",
-  "sim.timeTravelHint": "Déplacez-le pour revenir en arrière ou avancer dans le temps. L'exécution est rejouée avec le même seed, vos propres actions comprises."
+  "sim.timeTravelHint": "Déplacez-le pour revenir en arrière ou avancer dans le temps. L'exécution est rejouée avec le même seed, vos propres actions comprises.",
+  "train.title": "Exercices",
+  "train.intro": "Des tâches avec des objectifs que le simulateur vérifie pendant que vous travaillez : construisez ou modifiez la topologie, lancez-la et suivez la liste. {{done}} sur {{total}} terminés.",
+  "train.start": "Commencer",
+  "train.doneTag": "Terminé",
+  "train.task": "Exercice : {{title}}",
+  "train.progress": "{{done}} objectifs sur {{total}}",
+  "train.end": "Terminer l'exercice",
+  "train.met": "atteint",
+  "train.open": "ouvert",
+  "train.showHint": "Afficher un indice",
+  "train.hideHint": "Masquer l'indice",
+  "train.completed": "Exercice réussi.",
+  "train.goalReached": "Objectif atteint : {{done}} sur {{total}}.",
+  "train.next": "Suivant : {{title}}"
 }

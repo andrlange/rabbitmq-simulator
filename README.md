@@ -77,6 +77,9 @@ Early development. What works today:
   Stream producers can use sub-entry batching and compression here.
 - **Streams view**: every stream and super stream partition as a log with offsets, segments,
   retention, consumer cursors, lag and offsets stored on the broker.
+- **Exercises**: eight tasks (first delivery, topic routing, dead letters, backlog, overflow, poison
+  messages, stream replay, failover) with goals the simulator checks live while you build and run;
+  hints, progress kept with the learning path.
 - **Time travel**: a time slider and "jump to this event" in the trace; the run is replayed with the
   same seed, including your own clicks, so every moment can be revisited.
 - **Several clusters side by side**: further clusters with their own nodes, connected only by shovels

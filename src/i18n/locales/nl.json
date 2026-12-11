@@ -1154,5 +1154,19 @@
   "trace.jumpTo": "Terugspringen naar {{time}}",
   "sim.jumped": "Gesprongen naar {{time}}.",
   "sim.timeTravel": "Gesimuleerde tijd",
-  "sim.timeTravelHint": "Verschuif om terug of vooruit te gaan in de tijd. De run wordt opnieuw afgespeeld met dezelfde seed, inclusief je eigen acties."
+  "sim.timeTravelHint": "Verschuif om terug of vooruit te gaan in de tijd. De run wordt opnieuw afgespeeld met dezelfde seed, inclusief je eigen acties.",
+  "train.title": "Oefeningen",
+  "train.intro": "Opdrachten met doelen die de simulator controleert terwijl je werkt: bouw of wijzig de topologie, laat hem draaien en volg de checklist. {{done}} van {{total}} klaar.",
+  "train.start": "Starten",
+  "train.doneTag": "Klaar",
+  "train.task": "Oefening: {{title}}",
+  "train.progress": "{{done}} van {{total}} doelen",
+  "train.end": "Oefening beëindigen",
+  "train.met": "bereikt",
+  "train.open": "open",
+  "train.showHint": "Tip tonen",
+  "train.hideHint": "Tip verbergen",
+  "train.completed": "Oefening voltooid.",
+  "train.goalReached": "Doel bereikt: {{done}} van {{total}}.",
+  "train.next": "Volgende: {{title}}"
 }

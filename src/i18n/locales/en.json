@@ -1154,5 +1154,19 @@
   "trace.jumpTo": "Jump back to {{time}}",
   "sim.jumped": "Jumped to {{time}}.",
   "sim.timeTravel": "Simulated time",
-  "sim.timeTravelHint": "Move to go back or forward in time. The run is replayed with the same seed, including your own actions."
+  "sim.timeTravelHint": "Move to go back or forward in time. The run is replayed with the same seed, including your own actions.",
+  "train.title": "Exercises",
+  "train.intro": "Tasks with goals the simulator checks while you work: build or change the topology, run it, and watch the checklist. {{done}} of {{total}} done.",
+  "train.start": "Start",
+  "train.doneTag": "Done",
+  "train.task": "Exercise: {{title}}",
+  "train.progress": "{{done}} of {{total}} goals",
+  "train.end": "End exercise",
+  "train.met": "reached",
+  "train.open": "open",
+  "train.showHint": "Show a hint",
+  "train.hideHint": "Hide the hint",
+  "train.completed": "Exercise complete.",
+  "train.goalReached": "Goal reached: {{done}} of {{total}}.",
+  "train.next": "Next: {{title}}"
 }

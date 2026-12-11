@@ -5,6 +5,8 @@
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CATALOG, catalogText } from "../../data/catalog";
+import { TRAINING } from "../../data/training";
+import { startTask } from "../training/session";
 import { toCommands } from "../../engine/commands";
 import { toDefinitions } from "../../engine/definitions";
 import { emptyScenario } from "../../engine/scenario";
@@ -117,6 +119,11 @@ function useCommands(): Command[] {
         id: `demo.${e.id}`, group: demos, label: t("cmd.demo", { name: catalogText(e.title, language) }), keywords: e.area, disabled: gate,
         run: () => { if (loadDemo(e.id)) { go("topology"); announce(t("announce.demoLoaded", { name: catalogText(e.title, language) })); } },
       });
+    }
+    const training = t("train.title");
+    for (const task of TRAINING) {
+      const gate = task.requires.map((f) => gateReason(t, f, version)).find((r) => r !== null) ?? null;
+      cmds.push({ id: `train.${task.id}`, group: training, label: t("train.task", { title: catalogText(task.title, language) }), keywords: "exercise task training", disabled: gate, run: () => startTask(task.id) });
     }
     return cmds;
   }, [t, language, version, theme, running, canUndo, canRedo, hasSelection, mod]);

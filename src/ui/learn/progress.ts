@@ -6,7 +6,10 @@ interface LearnProgress {
   done: string[];
   /** Quiz results by `<chapter>/<section>`: true once answered correctly. */
   quiz: Record<string, boolean>;
+  /** Training tasks completed. */
+  tasks: string[];
   toggleDone: (chapter: string) => void;
+  completeTask: (task: string) => void;
   setQuiz: (key: string, correct: boolean) => void;
   reset: () => void;
   /** Replaces the progress with an exported file's content. Returns false if the data is not a progress export. */
@@ -21,10 +24,12 @@ export interface ProgressExport {
   version: 1;
   done: string[];
   quiz: Record<string, boolean>;
+  /** Completed training tasks (absent in older exports). */
+  tasks?: string[];
 }
 
-export function progressExport(done: string[], quiz: Record<string, boolean>): ProgressExport {
-  return { format: PROGRESS_FORMAT, version: 1, done, quiz };
+export function progressExport(done: string[], quiz: Record<string, boolean>, tasks: string[] = []): ProgressExport {
+  return { format: PROGRESS_FORMAT, version: 1, done, quiz, tasks };
 }
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
@@ -40,25 +45,33 @@ export const useLearnProgress = create<LearnProgress>()(
     (set) => ({
       done: [],
       quiz: {},
+      tasks: [],
+      completeTask: (task) => set((s) => (s.tasks.includes(task) ? s : { tasks: [...s.tasks, task] })),
       toggleDone: (chapter) => set((s) => ({ done: s.done.includes(chapter) ? s.done.filter((c) => c !== chapter) : [...s.done, chapter] })),
       setQuiz: (key, correct) => set((s) => ({ quiz: { ...s.quiz, [key]: correct || s.quiz[key] === true } })),
-      reset: () => set({ done: [], quiz: {} }),
+      reset: () => set({ done: [], quiz: {}, tasks: [] }),
       load: (data) => {
         if (typeof data !== "object" || data === null || !("format" in data) || data.format !== PROGRESS_FORMAT) return false;
         const done = "done" in data ? data.done : undefined;
         const quiz = "quiz" in data ? data.quiz : undefined;
-        if (!isStringArray(done) || !isBoolRecord(quiz)) return false;
-        set({ done, quiz });
+        const tasks = "tasks" in data ? data.tasks : [];
+        if (!isStringArray(done) || !isBoolRecord(quiz) || !isStringArray(tasks)) return false;
+        set({ done, quiz, tasks });
         return true;
       },
     }),
     {
       name: "rmqsim.learn",
       version: 1,
-      partialize: (s) => ({ done: s.done, quiz: s.quiz }),
+      partialize: (s) => ({ done: s.done, quiz: s.quiz, tasks: s.tasks }),
       merge: (persisted, current) => {
-        const p = (persisted ?? {}) as Partial<Record<"done" | "quiz", unknown>>;
-        return { ...current, ...(isStringArray(p.done) ? { done: p.done } : {}), ...(isBoolRecord(p.quiz) ? { quiz: p.quiz } : {}) };
+        const p = (persisted ?? {}) as Partial<Record<"done" | "quiz" | "tasks", unknown>>;
+        return {
+          ...current,
+          ...(isStringArray(p.done) ? { done: p.done } : {}),
+          ...(isBoolRecord(p.quiz) ? { quiz: p.quiz } : {}),
+          ...(isStringArray(p.tasks) ? { tasks: p.tasks } : {}),
+        };
       },
     },
   ),

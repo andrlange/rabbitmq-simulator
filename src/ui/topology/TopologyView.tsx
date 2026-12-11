@@ -2,6 +2,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTyping } from "../command/overlays";
+import { TrainingPanel } from "../training/TrainingPanel";
 import { usePrefs } from "../prefs";
 import { useSim } from "../simStore";
 import { BottomPanel } from "./BottomPanel";
@@ -111,6 +112,7 @@ function TopologyWorkspace() {
       {!narrow && mode === "canvas" && <aside className="palette" aria-label={t("palette.title")}><Palette /></aside>}
       <div className="stage">
         <Notice />
+        <TrainingPanel />
         {mode === "canvas" ? <Canvas /> : <ListView />}
       </div>
       {showInspector && <Inspector onClose={narrow ? closeDrawer : undefined} />}

@@ -257,7 +257,8 @@ Milestones are the order of implementation. Every item is version-gated where ap
   languages, enforced by a test), diagrams in `src/data/learn/diagrams.ts` (layers, capsule animation,
   text version), quizzes, demo links, progress in localStorage, presentation mode (`#/learn/<chapter>/slides/<n>`).
   New chapters: write EN first, then translate; technical terms stay English.
-- [ ] Training mode: tasks with goal conditions, checked automatically.
+- [x] Training mode: tasks with goal conditions, checked automatically (`src/data/training.ts`, every task
+  has a tested solution; completion is part of the learning progress).
 - [x] Undo/redo, multi-select, auto layout, command palette (Ctrl/⌘+K), shortcut overview (`?`).
 - [x] Time travel: jump to an event or a time, replay with the same seed (the host journals user actions
   and replays them; a new action after jumping back drops the recorded future).
@@ -384,5 +385,4 @@ npm run airgap:bundle    # offline bundle: single file, images, npm cache, sourc
 - Verify entries marked "(verify)" in `docs/rabbitmq-versions.md` against official release notes.
 - Throughput mode shows rates, depths, Little's-law waits and memory/disk estimates with its assumptions;
   latency percentiles are left out (a fluid model cannot give them honestly).
-- Scope of the training mode (task catalogue, scoring).
 - Container registry and image signing (cosign) once a registry is chosen.

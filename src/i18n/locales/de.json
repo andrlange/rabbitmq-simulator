@@ -1154,5 +1154,19 @@
   "trace.jumpTo": "Zurück zu {{time}} springen",
   "sim.jumped": "Zu {{time}} gesprungen.",
   "sim.timeTravel": "Simulierte Zeit",
-  "sim.timeTravelHint": "Verschieben, um in der Zeit zurück- oder vorzuspringen. Der Lauf wird mit demselben Seed wiederholt, deine eigenen Aktionen eingeschlossen."
+  "sim.timeTravelHint": "Verschieben, um in der Zeit zurück- oder vorzuspringen. Der Lauf wird mit demselben Seed wiederholt, deine eigenen Aktionen eingeschlossen.",
+  "train.title": "Übungen",
+  "train.intro": "Aufgaben mit Zielen, die der Simulator während der Arbeit prüft: Topologie bauen oder ändern, laufen lassen und die Checkliste beobachten. {{done}} von {{total}} erledigt.",
+  "train.start": "Starten",
+  "train.doneTag": "Erledigt",
+  "train.task": "Übung: {{title}}",
+  "train.progress": "{{done}} von {{total}} Zielen",
+  "train.end": "Übung beenden",
+  "train.met": "erreicht",
+  "train.open": "offen",
+  "train.showHint": "Tipp zeigen",
+  "train.hideHint": "Tipp ausblenden",
+  "train.completed": "Übung geschafft.",
+  "train.goalReached": "Ziel erreicht: {{done}} von {{total}}.",
+  "train.next": "Weiter: {{title}}"
 }

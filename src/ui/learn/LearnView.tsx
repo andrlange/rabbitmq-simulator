@@ -9,6 +9,7 @@ import { useHashPath } from "../useHashRoute";
 import { BlockView } from "./Blocks";
 import { Deck } from "./Deck";
 import { progressExport, useLearnProgress } from "./progress";
+import { TrainingList } from "../training/TrainingPanel";
 import { Rich } from "./Rich";
 
 function useChapters(): LearnChapter[] {
@@ -81,7 +82,7 @@ function Overview({ chapters }: { chapters: LearnChapter[] }) {
           {count > 0 && <button type="button" className="ctl" onClick={reset}>{t("learn.reset")}</button>}
         </div>
         <div className="ln-meta">
-          <button type="button" className="ctl" onClick={() => downloadJson("learning-progress.json", progressExport(done, quiz))}>{t("learn.export")}</button>
+          <button type="button" className="ctl" onClick={() => downloadJson("learning-progress.json", progressExport(done, quiz, useLearnProgress.getState().tasks))}>{t("learn.export")}</button>
           <button type="button" className="ctl" onClick={importFile}>{t("learn.import")}</button>
           <span className="ln-hint">{t("learn.exportHint")}</span>
         </div>
@@ -110,6 +111,7 @@ function Overview({ chapters }: { chapters: LearnChapter[] }) {
           </section>
         );
       })}
+      <TrainingList />
     </article>
   );
 }

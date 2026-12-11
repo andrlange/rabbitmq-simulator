@@ -6,6 +6,7 @@ import { TopBar } from "./TopBar";
 import { useHashRoute } from "./useHashRoute";
 import { LiveRegion } from "./LiveRegion";
 import { startSession } from "./topology/session";
+import { startTrainingWatch } from "./training/session";
 import { TopologyView } from "./topology/TopologyView";
 import { StreamsView } from "./views/StreamsView";
 import { VersionsView } from "./views/VersionsView";
@@ -27,7 +28,7 @@ export function App() {
     else root.dataset["theme"] = theme;
   }, [theme]);
 
-  useEffect(() => { void startSession(); }, []);
+  useEffect(() => { void startSession(); startTrainingWatch(); }, []);
 
   // Ctrl/⌘+K opens the command palette everywhere; "?" opens the shortcut overview.
   useEffect(() => {
