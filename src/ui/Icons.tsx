@@ -21,6 +21,17 @@ export function IconStream() {
   );
 }
 
+/** Gauge: throughput mode. */
+export function IconThroughput() {
+  return (
+    <svg {...common}>
+      <path d="M4 17a8 8 0 1 1 16 0" />
+      <path d="M12 17l4-6" />
+      <path d="M4 20h16" />
+    </svg>
+  );
+}
+
 export function IconCluster() {
   return (
     <svg {...common}>

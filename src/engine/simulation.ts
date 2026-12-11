@@ -672,6 +672,11 @@ export class ClusterSimulation {
     if (notify) this.ctx.consumersChanged();
   }
 
+  /** Scenario queue id of a broker queue name (super stream partitions map to their super stream). */
+  queueIdOf(name: string): string | undefined {
+    return this.queueIdByName.get(name);
+  }
+
   /** A running consumer reads from the queue (queue id). */
   hasActiveConsumer(queueId: string): boolean {
     return [...this.consumers.values()].some((c) => c.spec.queue === queueId && c.tags.length > 0);

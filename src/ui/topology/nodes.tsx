@@ -82,7 +82,7 @@ const BAND_WINDOW = 24;
  * A stream as a log band: one tick per offset (newest on the right), segment starts as
  * dividers, the retention boundary on the left and a marker per consumer cursor.
  */
-function LogBand({ st, label, consumers }: { st: StreamView | undefined; label?: string; consumers: Map<string, string> }) {
+export function LogBand({ st, label, consumers }: { st: StreamView | undefined; label?: string; consumers: Map<string, string> }) {
   // Cursor markers carry the consumer's position in the scenario, so one consumer keeps one number.
   const order = new Map([...consumers.keys()].map((id, i) => [id, i + 1]));
   const { t } = useTranslation();

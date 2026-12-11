@@ -198,7 +198,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
   `x-max-length-bytes`, `x-stream-max-segment-size-bytes`
 - [x] Consumer offsets: first, last, next, absolute, timestamp; server-side offset tracking
 - [x] AMQP access rules (prefetch required, manual ack, no basic.get/purge)
-- [ ] Sub-entry batching/compression (throughput only; not simulated)
+- [x] Sub-entry batching/compression (throughput mode only)
 - [x] **Super streams** (≥3.11): partitions, routing (hash via murmur3 / key), single active consumer per partition
 - [x] **Filters**: Bloom filter `x-stream-filter-value` (≥3.13), chunk skipping + client-side filtering
 - [x] AMQP 1.0 filter expressions (≥4.1), SQL filters (≥4.2): broker-side, AMQP 1.0 stream consumers
@@ -220,7 +220,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [x] Links between simulated clusters (shovel and federation across clusters, WAN outages)
 - [x] Flow control: memory/disk alarms with `connection.blocked`, max message size (≥3.8; 16 MiB default ≥4.0),
   vhost limits (max queues, max connections ≥3.7)
-- [ ] Credit flow (internal back pressure, throughput mode only)
+- [x] Credit flow (internal back pressure, throughput mode only)
 - [x] Message interceptors (≥4.2): timestamp and routing node
 - [x] Demos: consistent hash, delayed exchange, MQTT sensors, AMQP 1.0 outcomes, memory alarm, event exchange,
   shovel, federation
@@ -381,6 +381,7 @@ npm run airgap:bundle    # offline bundle: single file, images, npm cache, sourc
 ## 13. Open points
 
 - Verify entries marked "(verify)" in `docs/rabbitmq-versions.md` against official release notes.
-- Throughput mode: which figures (latency percentiles, memory, disk) are reliable enough to show?
+- Throughput mode shows rates, depths, Little's-law waits and memory/disk estimates with its assumptions;
+  latency percentiles are left out (a fluid model cannot give them honestly).
 - Scope of the training mode (task catalogue, scoring).
 - Container registry and image signing (cosign) once a registry is chosen.

@@ -10,6 +10,7 @@ import {
   CLIENT_PROTOCOLS,
   type ClientProtocol,
   type ConsumerSpec,
+  COMPRESSIONS,
   DEFAULT_EXCHANGE_ID,
   type FailureAction,
   type ExchangeSpec,
@@ -795,6 +796,20 @@ function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
           hint={isMqtt(p.protocol) || p.protocol === "stream" ? t("insp.setByProtocol") : tx !== null ? t("insp.confirmsOrTx") : undefined}
           onChange={(v) => set((e) => { e.confirms = v; })}
         />
+        {p.protocol === "stream" && (
+          <>
+            <NumberField
+              label={t("insp.subEntrySize")} info="subEntryBatching" min={2} max={1000} nullable placeholder={t("insp.off")} value={p.subEntrySize}
+              disabled={gateReason(t, "stream.subEntryBatching", s.rabbitmqVersion) !== null}
+              hint={gateReason(t, "stream.subEntryBatching", s.rabbitmqVersion) ?? t("insp.subEntryHint")} onCommit={(v) => set((e) => { e.subEntrySize = v; })}
+            />
+            <SelectField
+              label={t("insp.compression")} value={p.compression} disabled={p.subEntrySize === null}
+              options={COMPRESSIONS.map((c) => ({ value: c, label: c === "none" ? t("insp.none") : c }))}
+              onChange={(v) => set((e) => { e.compression = v; })}
+            />
+          </>
+        )}
         {p.protocol === "amqp091" && (
           <>
             <NumberField

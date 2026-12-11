@@ -68,6 +68,14 @@ Early development. What works today:
   quorum queue and stream leader elections with visible Raft terms, quorum loss, grow, shrink
   and rebalance, leader locators and AZ placement, classic mirrored queues (3.x) with
   synchronised and unsynchronised promotion, and clients that reconnect to another node.
+- **Throughput mode**: the scenario as flows for capacity planning: rates, queue depths, waiting
+  times (Little's law), credit flow throttling, overflow and TTL losses, consumer utilisation,
+  stream lag, shovel and federation rates, memory and disk estimates, with a load factor
+  ("what happens at ten times the traffic?") and a list of the model assumptions. Routing is
+  probed against the real topology, so exchanges, bindings and partitions give exact fan-out.
+  Stream producers can use sub-entry batching and compression here.
+- **Streams view**: every stream and super stream partition as a log with offsets, segments,
+  retention, consumer cursors, lag and offsets stored on the broker.
 - **Several clusters side by side**: further clusters with their own nodes, connected only by shovels
   and federation over a WAN you can cut; `definitions.json` per cluster.
 - **App shell**: light, dark and system themes, six languages (EN, DE, ES, IT, FR, NL),

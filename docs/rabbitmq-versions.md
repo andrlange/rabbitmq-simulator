@@ -42,7 +42,8 @@ almost always introduces features in x.y.0. The major version (3.x / 4.x) is onl
 - **Streams** (`x-queue-type: stream`): append-only log, non-destructive reads
   - Retention: `x-max-age`, `x-max-length-bytes`, `x-stream-max-segment-size-bytes`
   - Consumer offset: `x-stream-offset` (`first`, `last`, `next`, offset, timestamp)
-- Stream binary protocol (plugin `rabbitmq_stream`)
+- Stream binary protocol (plugin `rabbitmq_stream`), with sub-entry batching and compression
+  (gzip, snappy, lz4, zstd) in the clients
 - Quorum queues can be federated
 - JSON logging (Erlang logger instead of Lager)
 - Deprecation of classic mirrored queues announced (verify)
@@ -237,7 +238,9 @@ hints next to the options.
   `x-super-stream`, one stream per partition named `<super stream>-<key>` and a binding per
   partition. Hash routing uses murmur3 (seed 104729) of the routing key modulo the partition
   count, like the stream clients; key routing uses the routing key as the binding key.
-- Sub-entry batching and compression are not simulated (they change throughput only).
+- Sub-entry batching and compression (feature `stream.subEntryBatching`, 3.9) change throughput and
+  disk use only: message mode ignores them, throughput mode raises the stream's ingest capacity by the
+  batch size (up to 4×) and shrinks the bytes kept by an assumed compression ratio.
 - AMQP 1.0 filter expressions (4.1: property filters; 4.2: SQL filters) run on the broker for AMQP
   1.0 stream consumers, one kind per consumer; only matching messages are sent (no client-side
   filtering). Property filters: all entries match, `&p:` prefix and `&s:` suffix on strings. SQL

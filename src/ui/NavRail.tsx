@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { IconCluster, IconLearn, IconStream, IconTopology, IconVersions } from "./Icons";
+import { IconCluster, IconLearn, IconStream, IconThroughput, IconTopology, IconVersions } from "./Icons";
 import type { Route } from "./useHashRoute";
 
 const ITEMS: Array<[Route, string, ReactNode]> = [
   ["topology", "nav.topology", <IconTopology key="t" />],
   ["streams", "nav.streams", <IconStream key="s" />],
   ["cluster", "nav.cluster", <IconCluster key="c" />],
+  ["throughput", "nav.throughput", <IconThroughput key="p" />],
   ["learn", "nav.learn", <IconLearn key="l" />],
   ["versions", "nav.versions", <IconVersions key="v" />],
 ];

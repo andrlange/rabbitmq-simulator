@@ -80,6 +80,7 @@ export const FEATURES = {
   "queue.stream": { since: "3.9" },
   "stream.superStream": { since: "3.11" },
   "stream.singleActiveConsumer": { since: "3.11" },
+  "stream.subEntryBatching": { since: "3.9" },
   "stream.filter.bloom": { since: "3.13" },
   "stream.filter.amqp": { since: "4.1" },
   "stream.filter.sql": { since: "4.2" },

@@ -43,7 +43,7 @@ export const RELEASES: Release[] = [
   ] },
   { version: "3.9", date: "2021-07", items: [
     { area: "streams", text: { en: "Streams: append-only log, offsets, retention", de: "Streams: Append-only-Log, Offsets, Retention" } },
-    { area: "protocols", text: { en: "Stream protocol", de: "Stream-Protokoll" } },
+    { area: "protocols", text: { en: "Stream protocol with sub-entry batching and compression", de: "Stream-Protokoll mit Sub-Entry-Batching und Kompression" } },
     { area: "cluster", text: { en: "Federation for quorum queues", de: "Föderation für Quorum Queues" } },
   ] },
   { version: "3.10", date: "2022-05", items: [

@@ -7,9 +7,10 @@ import { useHashRoute } from "./useHashRoute";
 import { LiveRegion } from "./LiveRegion";
 import { startSession } from "./topology/session";
 import { TopologyView } from "./topology/TopologyView";
-import { SimplePlaceholder } from "./views/Placeholder";
+import { StreamsView } from "./views/StreamsView";
 import { VersionsView } from "./views/VersionsView";
 import { ClusterView } from "./cluster/ClusterView";
+import { ThroughputView } from "./views/ThroughputView";
 import { LearnView } from "./learn/LearnView";
 
 export function App() {
@@ -39,8 +40,9 @@ export function App() {
           <NavRail route={route} />
           <main className="view" id="workspace" tabIndex={-1}>
             {route === "topology" && <TopologyView />}
-            {route === "streams" && <SimplePlaceholder titleKey="streams.title" bodyKey="streams.empty" />}
+            {route === "streams" && <StreamsView />}
             {route === "cluster" && <ClusterView />}
+            {route === "throughput" && <ThroughputView />}
             {route === "learn" && <LearnView />}
             {route === "versions" && <VersionsView />}
           </main>

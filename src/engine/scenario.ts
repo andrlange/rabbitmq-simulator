@@ -127,6 +127,9 @@ export function isMqtt(p: ClientProtocol): boolean {
   return p === "mqtt311" || p === "mqtt5";
 }
 
+export const COMPRESSIONS = ["none", "gzip", "snappy", "lz4", "zstd"] as const;
+export type Compression = (typeof COMPRESSIONS)[number];
+
 export const PRODUCER_PATTERNS = ["constant", "poisson", "burst", "manual"] as const;
 export type ProducerPattern = (typeof PRODUCER_PATTERNS)[number];
 
@@ -173,6 +176,10 @@ export interface ProducerSpec {
   txSize: number | null;
   /** Share of transactions rolled back instead of committed (0 to 1). */
   txRollback: number;
+  /** Stream protocol: messages per sub-entry batch (null = no batching). Throughput mode only. */
+  subEntrySize: number | null;
+  /** Stream protocol: compression of sub-entry batches. Throughput mode only. */
+  compression: Compression;
   /** Cluster this belongs to: a site id, or null for the main cluster. */
   site: string | null;
 }
@@ -461,7 +468,7 @@ export function defaultProducer(id: string, name: string): ProducerSpec {
   return {
     id, name, exchange: null, routingKeys: [""], pattern: "constant", rate: 1, burstSize: 10, burstIntervalMs: 5000,
     limit: null, bodySize: 1024, persistent: true, priority: null, expiration: null, headers: {}, mandatory: false, confirms: true, delayMs: null,
-    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, webSocket: false, node: null, reconnect: true, replyTo: null, txSize: null, txRollback: 0, site: null,
+    filterValues: [], superStreamRouting: "hash", protocol: "amqp091", mqttQos: 1, webSocket: false, node: null, reconnect: true, replyTo: null, txSize: null, txRollback: 0, site: null, subEntrySize: null, compression: "none",
   };
 }
 
@@ -699,6 +706,7 @@ export function parseScenario(input: unknown): ParseResult {
       protocol: oneOf(o["protocol"], CLIENT_PROTOCOLS, "amqp091"), mqttQos: o["mqttQos"] === 0 ? 0 : 1, webSocket: bool(o, "webSocket", false),
       node: strOrNull(o, "node"), reconnect: bool(o, "reconnect", true), replyTo: strOrNull(o, "replyTo"),
       txSize: intOrNull(o, "txSize", 1), txRollback: num(o, "txRollback", 0, 0, 1), site: siteRef(o),
+      subEntrySize: intOrNull(o, "subEntrySize", 2), compression: oneOf(o["compression"], COMPRESSIONS, "none"),
     });
   }
   const consumers: ConsumerSpec[] = [];

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export const ROUTES = ["topology", "streams", "cluster", "learn", "versions"] as const;
+export const ROUTES = ["topology", "streams", "cluster", "throughput", "learn", "versions"] as const;
 export type Route = (typeof ROUTES)[number];
 
 function isRoute(v: string): v is Route {
