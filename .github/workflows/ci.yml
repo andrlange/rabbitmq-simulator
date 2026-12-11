@@ -39,6 +39,7 @@ jobs:
           scan-type: fs
           scan-ref: .
           scanners: vuln,secret,misconfig
+          version: v0.77.0
           skip-dirs: node_modules,dist,dist-single
           exit-code: "1"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -63,10 +64,13 @@ jobs:
             --build-arg CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --sbom=true --provenance=mode=max \
             --output type=oci,dest=rabbitmq-simulator.oci.tar .
+          # Trivy reads OCI images as an unpacked image layout directory.
+          mkdir oci-layout && tar -xf rabbitmq-simulator.oci.tar -C oci-layout
       - name: Trivy image scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          input: rabbitmq-simulator.oci.tar
+          version: v0.77.0
+          input: oci-layout
           scanners: vuln,secret
           exit-code: "1"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
