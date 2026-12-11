@@ -121,7 +121,7 @@ and the third-party license texts are all embedded. Settings are stored in the b
 ```sh
 npm run container:build        # builds rabbitmq-simulator:<version>, then scans it with Trivy
 docker run --rm -p 8080:8080 --read-only --tmpfs /tmp \
-  --cap-drop ALL --security-opt no-new-privileges rabbitmq-simulator:1.0.1
+  --cap-drop ALL --security-opt no-new-privileges rabbitmq-simulator:1.0.2
 ```
 
 Then open <http://localhost:8080>. `/healthz` answers `ok` for probes.

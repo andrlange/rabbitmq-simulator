@@ -1,7 +1,7 @@
 {
   "name": "rabbitmq-simulator",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "description": "Browser-only RabbitMQ simulator for planning, testing and training (queues, streams, clusters).",
   "license": "Apache-2.0",

@@ -56,6 +56,15 @@ describe("container interface", () => {
     expect(dockerfile).toMatch(/THIRD_PARTY_NOTICES\.txt \/app\/LICENSE \/app\/NOTICE \/opt\/rabbitmq-simulator\//);
   });
 
+  // https://www.sitemaps.org/protocol.html: sitemaps are served as application/xml.
+  it("serves the sitemap as application/xml, not text/xml from mime.types", () => {
+    const conf = readFileSync(join(ROOT, "deploy/nginx.conf"), "utf8");
+    const start = conf.indexOf("location = /sitemap.xml {");
+    const sitemap = start < 0 ? "" : conf.slice(start, conf.indexOf("\n    }", start));
+    expect(sitemap).toMatch(/types \{\s*\}/);
+    expect(sitemap).toContain("default_type application/xml;");
+  });
+
   it("needs no frontend image from a registry", () => {
     expect(readFileSync(join(ROOT, "Dockerfile"), "utf8")).not.toMatch(/^#\s*syntax=/m);
   });

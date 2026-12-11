@@ -3,6 +3,10 @@
 All notable changes to this project are documented here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.0.2 (2026-12-11)
+
+- `sitemap.xml` is served as `application/xml` (nginx's `mime.types` had turned it into `text/xml`).
+
 ## 1.0.1 (2026-12-11)
 
 Search engines and hosting:
