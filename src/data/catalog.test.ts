@@ -34,6 +34,28 @@ describe("demo catalog", () => {
   // Collecting queues without consumers are intentional: messages stay there to be inspected.
   it("only demos with collecting queues carry lint hints", () => {
     const hinted = runnable.filter((e) => lint(e.build!("4.4")).length > 0).map((e) => e.id);
-    expect(hinted).toEqual(["alternate-exchange", "overflow-dlx", "ttl-expiry"]);
+    expect(hinted).toEqual(["alternate-exchange", "overflow-dlx", "ttl-expiry", "quorum-poison", "classic-vs-quorum", "quorum-delayed-retry"]);
+    for (const e of hinted) expect(lint(CATALOG.find((x) => x.id === e)!.build!("4.4")).map((h) => h.code)).toEqual(["queue.unbounded"]);
+  });
+});
+
+function runDemo(id: string, v: "4.2" | "4.3", ms = 60000) {
+  const sim = new Simulation(CATALOG.find((e) => e.id === id)!.build!(v));
+  sim.advanceTo(ms, 500000);
+  const queues = Object.values(sim.state().queues);
+  return { sim, byName: (n: string) => queues.find((q) => q.name === n) };
+}
+
+describe("quorum demos", () => {
+  // https://www.rabbitmq.com/docs/quorum-queues#poison-message-handling
+  it("quorum-poison parks messages past the delivery limit; the classic queue never does", () => {
+    const run = runDemo;
+    for (const v of ["4.2", "4.3"] as const) {
+      const poison = run("quorum-poison", v);
+      expect(poison.byName("orders.parking-lot")?.ready, v).toBeGreaterThan(0);
+      const cmp = run("classic-vs-quorum", v);
+      expect(cmp.byName("events.classic")?.deadLettered, v).toBe(0);
+      expect(cmp.byName("events.quorum")?.deadLettered, v).toBeGreaterThan(0);
+    }
   });
 });

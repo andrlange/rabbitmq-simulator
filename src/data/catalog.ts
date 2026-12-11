@@ -292,6 +292,104 @@ export const CATALOG: CatalogEntry[] = [
     },
   },
 
+  {
+    id: "consumer-priority", area: "queues", requires: [],
+    title: { en: "Consumer priority", de: "Consumer-Priorität" },
+    summary: { en: "Two consumers on one queue; the one with x-priority 10 gets messages first.", de: "Zwei Consumer an einer Queue; der mit x-priority 10 bekommt zuerst Nachrichten." },
+    watch: { en: "The low-priority consumer only works while the high-priority one is at its prefetch limit.", de: "Der niedrig priorisierte Consumer arbeitet nur, solange der hohe sein Prefetch-Limit erreicht hat." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Consumer priority");
+      const q = b.queue("jobs");
+      b.producerTo("scheduler", q, { pattern: "burst", burstSize: 12, burstIntervalMs: 6000 });
+      b.consumer("primary", q, { priority: 10, prefetch: 2, processingMs: 500 });
+      b.consumer("overflow", q, { priority: 0, prefetch: 2, processingMs: 500 });
+      return b.done();
+    },
+  },
+  {
+    id: "single-active-consumer", area: "queues", requires: ["consumer.singleActive"],
+    title: { en: "Single active consumer", de: "Single Active Consumer" },
+    summary: { en: "Two consumers, but only one receives; the other is a hot standby.", de: "Zwei Consumer, aber nur einer empfängt; der andere ist Hot Standby." },
+    watch: { en: "Stop the active consumer: the standby takes over and the order is kept.", de: "Stoppe den aktiven Consumer: der Standby übernimmt, die Reihenfolge bleibt erhalten." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Single active consumer");
+      const q = b.queue("orders.sequenced", { singleActiveConsumer: true });
+      b.producerTo("order-service", q, { rate: 2 });
+      b.consumer("instance-a", q, { prefetch: 5, processingMs: 300 });
+      b.consumer("instance-b", q, { prefetch: 5, processingMs: 300 });
+      return b.done();
+    },
+  },
+  {
+    id: "quorum-poison", area: "queues", requires: ["queue.quorum"],
+    title: { en: "Poison messages (quorum queue)", de: "Giftnachrichten (Quorum Queue)" },
+    summary: { en: "A quorum queue with delivery limit 3 parks messages that keep failing.", de: "Eine Quorum Queue mit Delivery Limit 3 parkt Nachrichten, die immer wieder scheitern." },
+    watch: { en: "Messages with delivery count 3 that fail again go to the parking lot (reason delivery_limit).", de: "Nachrichten mit Delivery Count 3, die erneut scheitern, landen im Parking Lot (Grund delivery_limit)." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Poison messages");
+      const dlx = b.exchange("parking", "fanout");
+      const parked = b.queue("orders.parking-lot");
+      b.bind(dlx, parked);
+      const q = b.queue("orders", { type: "quorum", deliveryLimit: 3, deadLetterExchange: dlx });
+      b.producerTo("shop", q, { rate: 2 });
+      b.consumer("fulfilment", q, { prefetch: 5, processingMs: 300, failureRate: 0.4, onFailure: "reject-requeue" });
+      return b.done();
+    },
+  },
+  {
+    id: "classic-vs-quorum", area: "queues", requires: ["queue.quorum"],
+    title: { en: "Classic vs. quorum queue", de: "Classic vs. Quorum Queue" },
+    summary: { en: "The same failing consumer behind a classic and a quorum queue.", de: "Derselbe scheiternde Consumer hinter einer Classic und einer Quorum Queue." },
+    watch: { en: "The classic queue redelivers forever; the quorum queue parks poison messages after the delivery limit.", de: "Die Classic Queue stellt endlos neu zu; die Quorum Queue parkt Giftnachrichten nach dem Delivery Limit." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Classic vs. quorum");
+      const x = b.exchange("events", "fanout");
+      const dlx = b.exchange("events.dlx", "fanout");
+      const parked = b.queue("events.parked");
+      b.bind(dlx, parked);
+      const classic = b.queue("events.classic", { deadLetterExchange: dlx });
+      const quorum = b.queue("events.quorum", { type: "quorum", deliveryLimit: 5, deadLetterExchange: dlx });
+      b.bind(x, classic);
+      b.bind(x, quorum);
+      b.producer("emitter", x, { rate: 1, priority: null });
+      b.consumer("classic-worker", classic, { prefetch: 5, processingMs: 250, failureRate: 0.5, onFailure: "reject-requeue" });
+      b.consumer("quorum-worker", quorum, { prefetch: 5, processingMs: 250, failureRate: 0.5, onFailure: "reject-requeue" });
+      return b.done();
+    },
+  },
+  {
+    id: "quorum-priority", area: "queues", requires: ["qq.priority"],
+    title: { en: "Quorum queue priorities", de: "Prioritäten in Quorum Queues" },
+    summary: { en: "Urgent and normal messages in one quorum queue, no x-max-priority needed.", de: "Dringende und normale Nachrichten in einer Quorum Queue, ohne x-max-priority." },
+    watch: { en: "4.0–4.2: high and normal share 2:1. From 4.3: 32 strict levels, urgent always first.", de: "4.0–4.2: hoch und normal teilen sich 2:1. Ab 4.3: 32 strikte Stufen, dringend immer zuerst." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Quorum priorities");
+      const q = b.queue("tickets", { type: "quorum" });
+      b.producerTo("normal-tickets", q, { rate: 3, priority: 1 });
+      b.producerTo("urgent-tickets", q, { rate: 1, priority: 8 });
+      b.consumer("support", q, { prefetch: 1, processingMs: 400 });
+      return b.done();
+    },
+  },
+  {
+    id: "quorum-delayed-retry", area: "queues", requires: ["qq.delayedRetry"],
+    title: { en: "Delayed retry (quorum queue)", de: "Verzögerte Wiederholung (Quorum Queue)" },
+    summary: { en: "Rejected messages come back after 1 s, 2 s, 3 s … (capped at 5 s).", de: "Abgelehnte Nachrichten kommen nach 1 s, 2 s, 3 s … zurück (höchstens 5 s)." },
+    watch: { en: "The delayed counter on the queue; the trace shows when each message is held back.", de: "Der Zähler „verzögert“ an der Queue; der Trace zeigt, bis wann jede Nachricht zurückgehalten wird." },
+    build: (v) => {
+      const b = new ScenarioBuilder(v, "Delayed retry");
+      const dlx = b.exchange("payments.dlx", "fanout");
+      const parked = b.queue("payments.failed");
+      b.bind(dlx, parked);
+      const q = b.queue("payments", {
+        type: "quorum", deliveryLimit: 4, deadLetterExchange: dlx, delayedRetry: { type: "failed", min: 1000, max: 5000 },
+      });
+      b.producerTo("gateway", q, { rate: 1 });
+      b.consumer("psp-client", q, { prefetch: 5, processingMs: 200, failureRate: 0.6, onFailure: "reject-requeue" });
+      return b.done();
+    },
+  },
+
   // ------------------------------------------------------------ streaming
   {
     id: "stream-replay", area: "streams", requires: ["queue.stream"], plannedFor: 3,

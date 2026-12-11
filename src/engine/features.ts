@@ -29,13 +29,21 @@ export const FEATURES = {
   "exchange.localRandom": { since: "4.0" },
   // consumers
   "consumer.globalQos": { since: "3.5", deprecated: "3.13" },
+  "consumer.priority": { since: "3.5" },
   "consumer.singleActive": { since: "3.8" },
+  // Global consumer timeout (30 min default; arrived in a 3.8 patch release). From 4.3 only
+  // quorum queues evaluate it.
+  "consumer.timeout": { since: "3.8" },
+  "consumer.timeoutClassic": { since: "3.8", removed: "4.3" },
   // quorum queues
   "queue.quorum": { since: "3.8" },
   "qq.messageTtl": { since: "3.10" },
   "qq.atLeastOnceDeadLetter": { since: "3.10" },
   "qq.requeueToBack": { since: "3.10" },
   "qq.deliveryLimitDefault20": { since: "4.0" },
+  "qq.sacPriority": { since: "4.0" },
+  "qq.acquiredCount": { since: "4.3" },
+  "qq.priority": { since: "4.0" },
   "qq.priorities2": { since: "4.0", removed: "4.3" },
   "qq.priorities32": { since: "4.3" },
   "qq.delayedRetry": { since: "4.3" },

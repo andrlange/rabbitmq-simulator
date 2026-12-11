@@ -141,6 +141,36 @@ almost always introduces features in x.y.0. The major version (3.x / 4.x) is onl
 
 ---
 
+## Simulator model notes
+
+How the simulator maps these features, and where it simplifies. The UI shows the same notes as
+hints next to the options.
+
+**Quorum queues (M2)**
+- Always durable; exclusive and auto-delete declarations fail with `PRECONDITION_FAILED`.
+- Not supported (warning, argument ignored): `x-overflow: reject-publish-dlx`, `x-queue-mode`,
+  `x-max-priority` (4.0+ uses message priorities without it).
+- Delivery count: before 4.3 every return (nack, reject, consumer loss) increments it; from 4.3
+  only `basic.reject`, channel or connection loss do, while `basic.nack` and consumer timeouts
+  increment `x-acquired-count` only. A message past the delivery limit is dead-lettered with
+  reason `delivery_limit` (or dropped without a dead-letter exchange).
+- Requeue goes to the back of the queue from 3.10, to the head before.
+- Priorities: none before 4.0; 4.0–4.2 two buckets (priority > 4 is high, missing counts as 4,
+  two high messages per normal one when both wait); from 4.3 32 strict levels, values clamped
+  to 0–31, missing counts as 4.
+- At-least-once dead lettering needs `x-overflow: reject-publish` and a dead-letter exchange,
+  otherwise RabbitMQ falls back to at-most-once (warning). A dead letter that no target queue
+  accepts stays in the source queue (counts toward its length) and is retried every second.
+- Delayed retry (4.3): `delay = min(min × count, max)`, where count is the delivery count for
+  failed returns and the acquired count otherwise.
+- Consumer timeout: the global 30-minute default applies to every queue type before 4.3 (the
+  broker closes the channel, all unacked messages return). From 4.3 only quorum queues
+  evaluate it; they cancel just that consumer. `x-consumer-timeout` exists from 4.3.
+- Delayed messages (4.4): the simulator reads `x-opt-delivery-time` from the message headers
+  (in RabbitMQ it is an AMQP 1.0 message annotation). Deferred messages are not simulated.
+- Replication, Raft terms and leader placement come with the cluster simulation (M5); until
+  then a quorum queue behaves like a single healthy Raft group.
+
 ## Sources
 - https://www.rabbitmq.com/release-information
 - https://www.rabbitmq.com/blog/2026/10/20/rabbitmq-4.4-release

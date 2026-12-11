@@ -78,11 +78,15 @@ export function QueueNode({ id, selected }: NodeProps<TopoNode>) {
   if (q.maxPriority !== null) badges.push(`prio ${q.maxPriority}`);
   if (q.overflow !== null && q.overflow !== "drop-head") badges.push(q.overflow);
   if (q.deadLetterExchange !== null) badges.push("DLX");
+  if (q.type === "quorum" && view !== undefined && view.deliveryLimit !== null) badges.push(t("queue.limitBadge", { n: view.deliveryLimit }));
+  if (q.singleActiveConsumer) badges.push("SAC");
+  if (q.delayedRetry !== null) badges.push(t("queue.retryBadge"));
+  const delayed = view?.delayed ?? 0;
   return (
-    <div className={`n n-queue${selected ? " sel" : ""}`}>
+    <div className={`n n-queue ${q.type}${selected ? " sel" : ""}`}>
       <div className="n-head">
         <span className="n-name">{view?.name ?? (q.name || t("queue.serverNamed"))}</span>
-        <span className="n-tag">classic</span>
+        <span className="n-tag">{q.type}</span>
       </div>
       <div className="q-tube">
         <Handle type="target" position={Position.Left} />
@@ -99,6 +103,7 @@ export function QueueNode({ id, selected }: NodeProps<TopoNode>) {
       <div className="n-stats">
         <span>{t("queue.readyN", { n: f.num(ready) })}</span>
         <span>{t("queue.unackedN", { n: f.num(unacked) })}</span>
+        {delayed > 0 && <span>{t("queue.delayedN", { n: f.num(delayed) })}</span>}
       </div>
       {badges.length > 0 && <div className="n-badges">{badges.map((b) => <span key={b}>{b}</span>)}</div>}
       <ProblemMarker id={id} />

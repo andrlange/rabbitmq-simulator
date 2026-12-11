@@ -6,7 +6,7 @@ import { useSim } from "../simStore";
 import { BottomPanel } from "./BottomPanel";
 import { Canvas } from "./Canvas";
 import { CatalogDialog } from "./CatalogDialog";
-import { redo, undo, useEditor } from "./editor";
+import { align, redo, undo, useEditor } from "./editor";
 import { FileMenu } from "./FileMenu";
 import { Inspector } from "./Inspector";
 import { ListView } from "./ListView";
@@ -91,6 +91,14 @@ function TopologyWorkspace() {
         <button type="button" className="ctl icon" onClick={redo} disabled={!canRedo} aria-label={t("edit.redo")} title={t("edit.redo")} aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3l3.5 3.5L11 10M14 6.5H6.5a4 4 0 0 0 0 8H9" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
         </button>
+        {mode === "canvas" && (
+          <button type="button" className="ctl" onClick={align} title={t("canvas.alignHint")}>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2 3h4v3H2zM10 3h4v3h-4zM2 10h4v3H2zM10 10h4v3h-4zM6 4.5h4M6 11.5h4" fill="none" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+            <span className="lbl">{t("canvas.align")}</span>
+          </button>
+        )}
         {narrow && mode === "canvas" && (
           <>
             <button type="button" className="ctl" popoverTarget="add-menu">{t("palette.add")}</button>

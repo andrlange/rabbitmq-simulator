@@ -9,6 +9,8 @@ button, select, input { font: inherit; color: inherit; }
 code { font-family: var(--mono); font-size: 0.875em; }
 h1, h2, h3 { margin: 0; font-weight: 700; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Fixed so the off-screen live region never extends the page below the app shell. */
+.live-region { position: fixed; top: 0; left: 0; }
 .skip { position: absolute; left: 0.5rem; top: -3rem; z-index: 20; background: var(--raised); padding: 0.5rem 0.75rem; border: 1px solid var(--line-strong); }
 .skip:focus { top: 0.5rem; }
 

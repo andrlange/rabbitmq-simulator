@@ -2,6 +2,7 @@ import {
   Background,
   BackgroundVariant,
   type Connection,
+  ControlButton,
   Controls,
   type EdgeChange,
   type NodeChange,
@@ -15,10 +16,10 @@ import { type NodeKind, type Point, type Scenario, nodeKind } from "../../engine
 import { announce } from "../announce";
 import { useSim } from "../simStore";
 import { prefersReducedMotion } from "./animator";
-import { addNode, canConnect, connect, removeEdge, removeNode, select, update, useEditor } from "./editor";
+import { addNode, align, canConnect, connect, removeEdge, removeNode, select, update, useEditor } from "./editor";
 import { buildEdges } from "./graph";
 import { type TopoNode, nodeTypes } from "./nodes";
-import { PALETTE_MIME, isNodeKind } from "./Palette";
+import { PALETTE_MIME, paletteItem } from "./Palette";
 import { TubeEdge, type TubeEdgeType } from "./TubeEdge";
 
 /** Fit options; padding is in pixels in React Flow 13. The bottom leaves room for retry loops below the nodes. */
@@ -45,6 +46,19 @@ export function Canvas() {
   useEffect(() => useEditor.subscribe((st, prev) => {
     // Wait until React Flow has taken over the new positions before fitting.
     if (st.loads !== prev.loads) setTimeout(() => void flow.fitView({ ...FIT, duration: prefersReducedMotion() ? 0 : 200 }), 50);
+    // Align: 100 % zoom; centred when the graph fits, otherwise anchored at the top left.
+    if (st.aligns !== prev.aligns) {
+      setTimeout(() => {
+        const el = document.querySelector(".canvas");
+        const b = flow.getNodesBounds(flow.getNodes());
+        const w = el?.clientWidth ?? 0;
+        const h = el?.clientHeight ?? 0;
+        const pad = FIT.padding;
+        const x = b.width + pad.left + pad.right <= w ? (w - b.width) / 2 - b.x : pad.left - b.x;
+        const y = b.height + pad.top + pad.bottom <= h ? (h - b.height) / 2 - b.y : pad.top - b.y;
+        void flow.setViewport({ x, y, zoom: 1 }, { duration: prefersReducedMotion() ? 0 : 200 });
+      }, 50);
+    }
   }), [flow]);
 
   const nodes = useMemo<TopoNode[]>(() => {
@@ -138,12 +152,12 @@ export function Canvas() {
   }, []);
 
   const onDrop = useCallback((e: DragEvent) => {
-    const kind = e.dataTransfer.getData(PALETTE_MIME);
-    if (!isNodeKind(kind)) return;
+    const item = paletteItem(e.dataTransfer.getData(PALETTE_MIME));
+    if (!item) return;
     e.preventDefault();
     const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    addNode(kind, { x: p.x - 60, y: p.y - 30 });
-    announce(t("announce.added", { kind: t(`kind.${kind}`) }));
+    addNode(item.kind, { x: p.x - 60, y: p.y - 30 }, item.queueType);
+    announce(t("announce.added", { kind: t(`palette.item.${item.key}`) }));
   }, [flow, t]);
 
   const ariaLabelConfig = useMemo(() => ({
@@ -187,7 +201,13 @@ export function Canvas() {
         proOptions={{ hideAttribution: false }}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
-        <Controls showInteractive={false} fitViewOptions={FIT} />
+        <Controls showInteractive={false} fitViewOptions={FIT}>
+          <ControlButton onClick={align} title={t("canvas.alignHint")} aria-label={t("canvas.align")} className="ctl-align">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2 3h4v3H2zM10 3h4v3h-4zM2 10h4v3H2zM10 10h4v3h-4zM6 4.5h4M6 11.5h4" fill="none" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+          </ControlButton>
+        </Controls>
       </ReactFlow>
       {scenario.topology.exchanges.length + scenario.topology.queues.length + scenario.clients.producers.length + scenario.clients.consumers.length === 0 && (
         <div className="canvas-empty">

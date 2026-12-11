@@ -6,6 +6,7 @@ import {
   DEFAULT_EXCHANGE_ID,
   type NodeKind,
   type Point,
+  type QueueType,
   type Scenario,
   defaultConsumer,
   defaultExchange,
@@ -35,6 +36,8 @@ interface EditorState {
   origin: string | null;
   /** Counts scenario loads and re-layouts (the canvas fits the view on change). */
   loads: number;
+  /** Counts "align" actions (the canvas resets to 100 % zoom on change). */
+  aligns: number;
 }
 
 export const useEditor = create<EditorState>(() => ({
@@ -44,6 +47,7 @@ export const useEditor = create<EditorState>(() => ({
   future: [],
   origin: null,
   loads: 0,
+  aligns: 0,
 }));
 
 const get = (): EditorState => useEditor.getState();
@@ -108,7 +112,7 @@ function uniqueName(s: Scenario, kind: NodeKind): string {
   }
 }
 
-export function addNode(kind: NodeKind, at: Point): string {
+export function addNode(kind: NodeKind, at: Point, queueType: QueueType = "classic"): string {
   let id = "";
   update((d) => {
     const name = uniqueName(d, kind);
@@ -119,7 +123,7 @@ export function addNode(kind: NodeKind, at: Point): string {
         break;
       case "queue":
         id = nextId(d, "queue");
-        d.topology.queues.push(defaultQueue(id, name));
+        d.topology.queues.push({ ...defaultQueue(id, name), type: queueType });
         break;
       case "producer":
         id = nextId(d, "producer");
@@ -255,4 +259,10 @@ export function renameQueue(id: string, name: string): void {
 export function arrange(): void {
   update((d) => { d.layout = autoLayout(d); });
   useEditor.setState((st) => ({ loads: st.loads + 1 }));
+}
+
+/** Auto layout, then the canvas resets to 100 % zoom (see Canvas). */
+export function align(): void {
+  update((d) => { d.layout = autoLayout(d); });
+  useEditor.setState((st) => ({ aligns: st.aligns + 1 }));
 }

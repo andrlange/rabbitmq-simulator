@@ -1,6 +1,6 @@
 /* Topology workspace: palette | stage | inspector, bottom panel under the stage. */
 .topo {
-  --insp-w: 22rem; --pal-w: 12.5rem; --bottom-h: 13rem;
+  --insp-w: 22rem; --pal-w: 15rem; --bottom-h: 13rem;
   display: grid; height: 100%; min-height: 0;
   grid-template-columns: var(--pal-w) minmax(0, 1fr) var(--insp-w);
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -255,3 +255,46 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
 .dialog[open] > * { flex-shrink: 0; }
 .dialog[open] > .dialog-scroll { flex-shrink: 1; }
 .dialog .seg, .dialog .chips { align-self: flex-start; }
+
+/* ---------------------------------------------------------------- info tips */
+.label-row { display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
+.label-row > label, .label-row > h3 { font-size: 0.8125rem; font-weight: 600; }
+.insp-sec > .label-row { margin-bottom: 0.5rem; }
+.insp-sec > .label-row > h3 { margin: 0; }
+.field.check { grid-template-columns: auto 1fr auto; }
+.field.check .field-hint { grid-column: 2 / 4; }
+.info-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 1.75rem; height: 1.75rem; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: var(--ink-2); cursor: pointer;
+}
+.info-btn:hover, .info-btn[aria-expanded="true"] { color: var(--primary); background: var(--primary-soft); }
+.info-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.info-pop {
+  position: fixed; inset: auto; margin: 0; z-index: 1000; visibility: hidden;
+  width: max-content; max-width: min(22rem, calc(100vw - 1rem)); padding: 0.75rem 0.875rem;
+  border: 1px solid var(--line-strong); border-radius: var(--r-ctl); background: var(--raised); color: var(--ink);
+  text-align: left; white-space: normal; font-weight: 400;
+}
+.info-pop:focus { outline: none; }
+.info-pop:focus-visible { outline: 2px solid var(--focus); }
+.info-pop h3 { margin: 0 0 0.25rem; font-size: 0.875rem; font-weight: 600; }
+.info-pop p { margin: 0; font-size: 0.875rem; line-height: 1.45; }
+.pitem-row { display: flex; align-items: center; gap: 0.125rem; }
+.pitem-row .pitem { flex: 1; min-width: 0; }
+.pitem:disabled { cursor: not-allowed; opacity: 0.6; }
+.list-add .pitem-row .pitem { width: auto; }
+.stagebar .ctl svg + .lbl { margin-left: 0.375rem; }
+@media (pointer: coarse) {
+  .info-btn { width: 2.75rem; height: 2.75rem; }
+}
+@media (max-width: 719px) {
+  .stagebar .ctl .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+/* ------------------------------------------------------------ quorum queues */
+.n-queue.quorum .n-tag { color: var(--quorum); }
+.n-queue.quorum .q-tube { border-color: var(--quorum); outline: 1px solid var(--quorum); outline-offset: 3px; }
+.n.sel.n-queue.quorum .q-tube { border-color: var(--primary); }
+.q-cap.delayed { opacity: 0.45; }
+.react-flow__controls-button.ctl-align svg { fill: none; max-width: 14px; max-height: 14px; }

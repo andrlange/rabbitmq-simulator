@@ -2,13 +2,16 @@
  * Static hints about a topology: things that work, but probably not as intended.
  * Codes are mapped to text by the UI (lint.<code>).
  */
+import { isAvailable } from "./features";
 import { flowEdges } from "./layout";
 import { DEFAULT_EXCHANGE_ID, type Scenario } from "./scenario";
 import { topicMatches } from "./routing/topic";
 
 export interface LintHint {
   target: string;
-  code: "queue.unbounded" | "exchange.noRoute" | "producer.keyUnroutable" | "consumer.unlimitedPrefetch" | "consumer.autoAckFailures";
+  code:
+    | "queue.unbounded" | "exchange.noRoute" | "producer.keyUnroutable" | "consumer.unlimitedPrefetch" | "consumer.autoAckFailures"
+    | "consumer.nackLoop" | "queue.classicPoison";
   params: Record<string, string>;
 }
 
@@ -45,6 +48,14 @@ export function lint(s: Scenario): LintHint[] {
   for (const c of s.clients.consumers) {
     if (!c.autoAck && c.prefetch === 0) hints.push({ target: c.id, code: "consumer.unlimitedPrefetch", params: { name: c.name } });
     if (c.autoAck && c.failureRate > 0) hints.push({ target: c.id, code: "consumer.autoAckFailures", params: { name: c.name } });
+    const q = s.topology.queues.find((x) => x.id === c.queue);
+    if (!q || c.autoAck || c.failureRate === 0 || c.onFailure === "reject") continue;
+    // https://www.rabbitmq.com/docs/quorum-queues#when-is-delivery-count-incremented
+    if (q.type === "quorum" && c.onFailure === "requeue" && isAvailable("qq.acquiredCount", s.rabbitmqVersion) && q.delayedRetry === null) {
+      hints.push({ target: c.id, code: "consumer.nackLoop", params: { name: c.name } });
+    }
+    // Classic queues have no delivery limit: a message that always fails is redelivered forever.
+    if (q.type === "classic" && c.failureRate >= 1) hints.push({ target: c.id, code: "queue.classicPoison", params: { name: c.name } });
   }
   return hints;
 }

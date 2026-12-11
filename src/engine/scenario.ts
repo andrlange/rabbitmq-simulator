@@ -6,7 +6,7 @@
  * exchange or queue keeps its bindings and clients.
  */
 import type { Arguments, ExchangeType, HeaderValue, Headers } from "./model";
-import type { OverflowMode } from "./queues/classic";
+import type { DeadLetterStrategy, DelayedRetryType, OverflowMode } from "./queues/queue";
 import { LATEST_VERSION, type Version, isVersion } from "./version";
 
 export const FORMAT_VERSION = 1;
@@ -24,9 +24,13 @@ export interface ExchangeSpec {
   alternateExchange: string | null;
 }
 
+export const QUEUE_TYPES = ["classic", "quorum"] as const;
+export type QueueType = (typeof QUEUE_TYPES)[number];
+
 export interface QueueSpec {
   id: string;
   name: string;
+  type: QueueType;
   durable: boolean;
   messageTtl: number | null;
   maxLength: number | null;
@@ -37,6 +41,15 @@ export interface QueueSpec {
   deadLetterExchange: string | null;
   deadLetterRoutingKey: string | null;
   lazy: boolean;
+  singleActiveConsumer: boolean;
+  /** Quorum: x-delivery-limit; null = the version's default, -1 = unlimited. */
+  deliveryLimit: number | null;
+  /** Quorum: x-dead-letter-strategy. */
+  deadLetterStrategy: DeadLetterStrategy;
+  /** Quorum 4.3+: delayed retries for returned messages. */
+  delayedRetry: { type: DelayedRetryType; min: number; max: number } | null;
+  /** Quorum 4.3+: x-consumer-timeout in ms, or null for the broker default. */
+  consumerTimeout: number | null;
   /** Arguments the editor has no field for (kept from imports). */
   extraArguments: Arguments;
 }
@@ -78,6 +91,8 @@ export interface ProducerSpec {
   headers: Headers;
   mandatory: boolean;
   confirms: boolean;
+  /** Delay in ms: quorum queues 4.4+ hold the message until now + delay (x-opt-delivery-time). */
+  delayMs: number | null;
 }
 
 export interface ConsumerSpec {
@@ -93,11 +108,19 @@ export interface ConsumerSpec {
   processing: "fixed" | "exponential";
   /** Share of messages that fail processing, 0..1. */
   failureRate: number;
-  /** What a failed message gets: nack with requeue, or reject without requeue (dead lettering). */
-  onFailure: "requeue" | "reject";
+  /**
+   * What a failed message gets: basic.nack with requeue, basic.reject with requeue, or
+   * basic.reject without requeue (dead lettering). Quorum queues 4.3+ count only rejects.
+   */
+  onFailure: FailureAction;
+  /** Consumer priority (x-priority argument). */
+  priority: number;
   /** Consumers can start cancelled and be switched on during the run. */
   active: boolean;
 }
+
+export const FAILURE_ACTIONS = ["requeue", "reject-requeue", "reject"] as const;
+export type FailureAction = (typeof FAILURE_ACTIONS)[number];
 
 export interface Point {
   x: number;
@@ -151,22 +174,23 @@ export function defaultExchange(id: string, name: string): ExchangeSpec {
 
 export function defaultQueue(id: string, name: string): QueueSpec {
   return {
-    id, name, durable: true, messageTtl: null, maxLength: null, maxLengthBytes: null, overflow: null,
-    maxPriority: null, deadLetterExchange: null, deadLetterRoutingKey: null, lazy: false, extraArguments: {},
+    id, name, type: "classic", durable: true, messageTtl: null, maxLength: null, maxLengthBytes: null, overflow: null,
+    maxPriority: null, deadLetterExchange: null, deadLetterRoutingKey: null, lazy: false, singleActiveConsumer: false,
+    deliveryLimit: null, deadLetterStrategy: "at-most-once", delayedRetry: null, consumerTimeout: null, extraArguments: {},
   };
 }
 
 export function defaultProducer(id: string, name: string): ProducerSpec {
   return {
     id, name, exchange: null, routingKeys: [""], pattern: "constant", rate: 1, burstSize: 10, burstIntervalMs: 5000,
-    limit: null, bodySize: 1024, persistent: true, priority: null, expiration: null, headers: {}, mandatory: false, confirms: true,
+    limit: null, bodySize: 1024, persistent: true, priority: null, expiration: null, headers: {}, mandatory: false, confirms: true, delayMs: null,
   };
 }
 
 export function defaultConsumer(id: string, name: string): ConsumerSpec {
   return {
     id, name, queue: null, prefetch: 10, autoAck: false, processingMs: 500, processing: "fixed",
-    failureRate: 0, onFailure: "requeue", active: true,
+    failureRate: 0, onFailure: "requeue", priority: 0, active: true,
   };
 }
 
@@ -190,6 +214,18 @@ export function queueArguments(s: Scenario, q: QueueSpec): Arguments {
   }
   if (q.deadLetterRoutingKey !== null) args["x-dead-letter-routing-key"] = q.deadLetterRoutingKey;
   if (q.lazy) args["x-queue-mode"] = "lazy";
+  if (q.type !== "classic") args["x-queue-type"] = q.type;
+  if (q.singleActiveConsumer) args["x-single-active-consumer"] = true;
+  if (q.type === "quorum") {
+    if (q.deliveryLimit !== null) args["x-delivery-limit"] = q.deliveryLimit;
+    if (q.deadLetterStrategy !== "at-most-once") args["x-dead-letter-strategy"] = q.deadLetterStrategy;
+    if (q.delayedRetry !== null) {
+      args["x-delayed-retry-type"] = q.delayedRetry.type;
+      args["x-delayed-retry-min"] = q.delayedRetry.min;
+      args["x-delayed-retry-max"] = q.delayedRetry.max;
+    }
+    if (q.consumerTimeout !== null) args["x-consumer-timeout"] = q.consumerTimeout;
+  }
   return args;
 }
 
@@ -244,6 +280,14 @@ function oneOf<T extends string>(v: unknown, options: readonly T[], d: T): T {
 
 const EXCHANGE_TYPES = ["direct", "fanout", "topic", "headers"] as const;
 const OVERFLOW_MODES = ["drop-head", "reject-publish", "reject-publish-dlx"] as const;
+const RETRY_TYPES = ["all", "failed", "returned"] as const;
+
+function delayedRetryOf(v: unknown): QueueSpec["delayedRetry"] {
+  if (!isObj(v)) return null;
+  const min = intOrNull(v, "min");
+  if (min === null) return null;
+  return { type: oneOf(v["type"], RETRY_TYPES, "all"), min, max: Math.max(min, intOrNull(v, "max") ?? min) };
+}
 
 /**
  * Validates untrusted JSON (file import, share link) and fills defaults.
@@ -284,6 +328,10 @@ export function parseScenario(input: unknown): ParseResult {
       overflow: o["overflow"] === null ? null : OVERFLOW_MODES.find((m) => m === o["overflow"]) ?? null,
       maxPriority: intOrNull(o, "maxPriority"), deadLetterExchange: strOrNull(o, "deadLetterExchange"),
       deadLetterRoutingKey: strOrNull(o, "deadLetterRoutingKey"), lazy: bool(o, "lazy", false), extraArguments: headersOf(o["extraArguments"]),
+      type: oneOf(o["type"], QUEUE_TYPES, "classic"), singleActiveConsumer: bool(o, "singleActiveConsumer", false),
+      deliveryLimit: intOrNull(o, "deliveryLimit", -1),
+      deadLetterStrategy: o["deadLetterStrategy"] === "at-least-once" ? "at-least-once" : "at-most-once",
+      delayedRetry: delayedRetryOf(o["delayedRetry"]), consumerTimeout: intOrNull(o, "consumerTimeout"),
     });
   }
   const producers: ProducerSpec[] = [];
@@ -297,7 +345,7 @@ export function parseScenario(input: unknown): ParseResult {
       burstSize: Math.round(num(o, "burstSize", 10, 1, 100000)), burstIntervalMs: num(o, "burstIntervalMs", 5000, 1, 86400000),
       limit: intOrNull(o, "limit", 1), bodySize: Math.round(num(o, "bodySize", 1024, 0, 134217728)), persistent: bool(o, "persistent", true),
       priority: intOrNull(o, "priority"), expiration: intOrNull(o, "expiration"), headers: headersOf(o["headers"]),
-      mandatory: bool(o, "mandatory", false), confirms: bool(o, "confirms", true),
+      mandatory: bool(o, "mandatory", false), confirms: bool(o, "confirms", true), delayMs: intOrNull(o, "delayMs"),
     });
   }
   const consumers: ConsumerSpec[] = [];
@@ -308,7 +356,8 @@ export function parseScenario(input: unknown): ParseResult {
       id, name: str(o, "name", ""), queue: strOrNull(o, "queue"), prefetch: Math.round(num(o, "prefetch", 10, 0, 65535)),
       autoAck: bool(o, "autoAck", false), processingMs: num(o, "processingMs", 500, 0, 3600000),
       processing: o["processing"] === "exponential" ? "exponential" : "fixed", failureRate: num(o, "failureRate", 0, 0, 1),
-      onFailure: o["onFailure"] === "reject" ? "reject" : "requeue", active: bool(o, "active", true),
+      onFailure: oneOf(o["onFailure"], FAILURE_ACTIONS, "requeue"), priority: Math.trunc(num(o, "priority", 0, -2147483648, 2147483647)),
+      active: bool(o, "active", true),
     });
   }
 

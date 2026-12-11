@@ -29,10 +29,23 @@ export function traceText(t: TFunction, e: TraceEvent): string {
     case "enqueued": return t("trace.enqueued", { queue: p["queue"] });
     case "publish-rejected": return t("trace.publishRejected", { queue: p["queue"] });
     case "confirm-nack": return t("trace.confirmNack");
-    case "delivered": return t(p["redelivered"] === true ? "trace.redelivered" : "trace.delivered", { queue: p["queue"], consumer: p["consumer"] });
+    case "delivered":
+      if (typeof p["count"] === "number" && p["count"] > 0) return t("trace.redeliveredCount", { queue: p["queue"], consumer: p["consumer"], count: p["count"] });
+      return t(p["redelivered"] === true ? "trace.redelivered" : "trace.delivered", { queue: p["queue"], consumer: p["consumer"] });
     case "acked": return t("trace.acked", { consumer: p["consumer"] });
-    case "nacked": return t(p["requeue"] === true ? "trace.nackedRequeue" : "trace.nackedDrop", { consumer: p["consumer"] });
-    case "requeued": return t("trace.requeued", { queue: p["queue"] });
+    case "nacked":
+      if (p["requeue"] !== true) return t("trace.nackedDrop", { consumer: p["consumer"] });
+      return t(p["method"] === "reject" ? "trace.rejectedRequeue" : "trace.nackedRequeue", { consumer: p["consumer"] });
+    case "requeued": {
+      const until = p["until"];
+      if (typeof until === "number") return t("trace.requeuedDelayed", { queue: p["queue"], until: (until / 1000).toFixed(1) });
+      if (p["cause"] === "lost" || p["cause"] === "timeout") return t("trace.requeuedLost", { queue: p["queue"] });
+      return t(p["position"] === "back" ? "trace.requeuedBack" : "trace.requeued", { queue: p["queue"] });
+    }
+    case "dead-letter-pending": return t("trace.deadLetterPending", { queue: p["queue"], reason: reasonText(t, p["reason"]) });
+    case "consumer-timeout":
+      return t(p["closed"] === "channel" ? "trace.timeoutChannel" : "trace.timeoutConsumer", { consumer: p["consumer"], queue: p["queue"] });
+    case "active-consumer": return t("trace.activeConsumer", { consumer: p["consumer"], queue: p["queue"] });
     case "dead-lettered":
       return t(p["count"] === 0 ? "trace.deadLetteredNowhere" : "trace.deadLettered", {
         queue: p["queue"], reason: reasonText(t, p["reason"]), exchange: exchangeLabel(t, p["exchange"]), targets: p["targets"],

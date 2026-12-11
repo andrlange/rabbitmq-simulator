@@ -179,14 +179,16 @@ describe("definitions.json", () => {
   it("keeps unknown arguments, adds referenced amq.* exchanges and skips other vhosts", () => {
     const r = fromDefinitions({
       queues: [
-        { name: "qq", vhost: "/", durable: true, arguments: { "x-queue-type": "quorum" } },
+        { name: "qq", vhost: "/", durable: true, arguments: { "x-queue-type": "quorum", "x-delivery-limit": 5, "x-quorum-initial-group-size": 3 } },
         { name: "other", vhost: "/b", durable: true, arguments: {} },
       ],
       exchanges: [],
       bindings: [{ source: "amq.topic", vhost: "/", destination: "qq", destination_type: "queue", routing_key: "#", arguments: {} }],
     }, "4.4");
     expect(r?.skipped).toBe(1);
-    expect(r?.scenario.topology.queues[0]?.extraArguments).toEqual({ "x-queue-type": "quorum" });
+    expect(r?.scenario.topology.queues[0]?.type).toBe("quorum");
+    expect(r?.scenario.topology.queues[0]?.deliveryLimit).toBe(5);
+    expect(r?.scenario.topology.queues[0]?.extraArguments).toEqual({ "x-quorum-initial-group-size": 3 });
     expect(r?.scenario.topology.exchanges.map((x) => x.name)).toEqual(["amq.topic"]);
     expect(r?.scenario.topology.bindings).toHaveLength(1);
   });

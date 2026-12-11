@@ -155,6 +155,20 @@ export function fromDefinitions(input: unknown, version: Version): DefinitionsIm
     const dlrk = a["x-dead-letter-routing-key"];
     if (typeof dlrk === "string") { q.deadLetterRoutingKey = dlrk; delete a["x-dead-letter-routing-key"]; }
     if (a["x-queue-mode"] === "lazy") { q.lazy = true; delete a["x-queue-mode"]; }
+    if (a["x-queue-type"] === "quorum" || a["x-queue-type"] === "classic") { q.type = a["x-queue-type"]; delete a["x-queue-type"]; }
+    if (a["x-single-active-consumer"] === true) { q.singleActiveConsumer = true; delete a["x-single-active-consumer"]; }
+    if (q.type === "quorum") {
+      const limit = a["x-delivery-limit"];
+      if (typeof limit === "number" && Number.isInteger(limit)) { q.deliveryLimit = limit; delete a["x-delivery-limit"]; }
+      if (a["x-dead-letter-strategy"] === "at-least-once") { q.deadLetterStrategy = "at-least-once"; delete a["x-dead-letter-strategy"]; }
+      const rt = a["x-delayed-retry-type"];
+      const min = intArg(a, "x-delayed-retry-min");
+      if ((rt === "all" || rt === "failed" || rt === "returned") && min !== null) {
+        q.delayedRetry = { type: rt, min, max: Math.max(min, intArg(a, "x-delayed-retry-max") ?? min) };
+        delete a["x-delayed-retry-type"];
+      }
+      q.consumerTimeout = intArg(a, "x-consumer-timeout");
+    }
     q.extraArguments = a;
     s.topology.queues.push(q);
     qId.set(name, q.id);

@@ -173,13 +173,15 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [ ] RPC demo (needs direct reply-to)
 
 ### M2 – Quorum queues
-- `x-queue-type: quorum`, delivery limit (default 20 from 4.0), poison message handling,
-  requeue semantics (to the back ≥3.10)
-- At-most-once / at-least-once dead lettering (≥3.10), message TTL (≥3.10)
-- Single active consumer (≥3.8; consumer priority from 4.0)
-- Priorities: 2 levels (4.0–4.2), 32 strict levels (≥4.3)
-- Delayed retries (≥4.3), consumer timeout argument (≥4.3), delayed and deferred messages (≥4.4)
-- Side-by-side comparison classic vs. quorum for the same topology
+- [x] `x-queue-type: quorum`, delivery limit (default 20 from 4.0), poison message handling,
+  requeue semantics (to the back ≥3.10), delivery vs. acquired count (4.3)
+- [x] At-most-once / at-least-once dead lettering (≥3.10), message TTL (≥3.10)
+- [x] Single active consumer (≥3.8; consumer priority from 4.0), consumer priority (`x-priority`)
+- [x] Priorities: 2 levels (4.0–4.2), 32 strict levels (≥4.3)
+- [x] Delayed retries (≥4.3), consumer timeout (global default; argument ≥4.3), delayed messages (≥4.4)
+- [ ] Deferred messages (≥4.4)
+- [x] Side-by-side comparison classic vs. quorum for the same topology (demo)
+- [x] Info button (i) with a short explanation for every component and option; "Align" canvas action
 
 ### M3 – Streams
 - `x-queue-type: stream`; append-only log with segments; retention `x-max-age`,

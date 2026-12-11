@@ -21,10 +21,11 @@ Early development. What works today:
   rates, consumers with prefetch, processing time and failure rate. Messages travel as
   capsules through the tubes; an event trace, queue metrics and a problems list
   (lint hints and version warnings) sit below the canvas.
-- **Demo catalog**: 15 ready-made queueing scenarios (work queue, pub/sub, routing,
+- **Demo catalog**: 21 ready-made queueing scenarios (work queue, pub/sub, routing,
   topics, headers, retry with dead lettering, alternate exchange, overflow, priorities,
-  TTL, prefetch, auto-ack, exchange-to-exchange, mandatory). Stream and cluster demos are
-  listed and unlock with their milestones.
+  TTL, prefetch, auto-ack, exchange-to-exchange, mandatory, consumer priority, single
+  active consumer, poison messages, classic vs. quorum, quorum priorities, delayed retry).
+- **Info buttons**: every component and option has an (i) button with a short explanation.
 - **Scenarios**: autosave in the browser (IndexedDB), named saves, import/export as JSON,
   import/export of RabbitMQ `definitions.json`, and share links that carry the whole
   scenario in the URL fragment (nothing is sent to a server).
@@ -33,7 +34,10 @@ Early development. What works today:
   alternate exchanges, CC/BCC, `mandatory` returns and publisher confirms.
   Classic queues support length limits with all overflow modes, message TTL and
   per-queue TTL, priorities, dead lettering with `x-death`, prefetch, ack/nack/reject
-  and requeue. All of these are gated by the selected RabbitMQ version.
+  and requeue. Quorum queues add delivery limits, poison-message handling, at-least-once
+  dead lettering, two-level and 32-level priorities, delayed retry and delayed messages;
+  consumers support priorities, single active consumer and consumer timeouts. All of
+  these are gated by the selected RabbitMQ version.
 - **App shell**: light, dark and system themes, six languages (EN, DE, ES, IT, FR, NL),
   version selector, responsive layout down to phones.
 - **Version guide**: what is new in each version from 3.5 to 4.4.

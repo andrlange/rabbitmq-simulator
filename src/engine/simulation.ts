@@ -42,7 +42,8 @@ export interface SimIssue {
 export type TraceType =
   | "published" | "routed" | "unroutable" | "returned" | "enqueued" | "publish-rejected" | "confirm-nack"
   | "delivered" | "acked" | "nacked" | "requeued" | "dead-lettered" | "discarded" | "purged"
-  | "publish-error" | "consumer-started" | "consumer-cancelled" | "client-dropped";
+  | "publish-error" | "consumer-started" | "consumer-cancelled" | "client-dropped"
+  | "dead-letter-pending" | "consumer-timeout" | "active-consumer";
 
 export interface TraceEvent {
   seq: number;
@@ -59,6 +60,10 @@ export interface Pulse {
 
 export interface MessageView {
   id: number;
+  /** Quorum queues: failed deliveries so far. */
+  deliveryCount: number;
+  /** Not deliverable before this time (delayed messages and retries), or null. */
+  availableAt: number | null;
   exchange: string;
   routingKey: string;
   priority: number;
@@ -71,7 +76,16 @@ export interface MessageView {
 
 export interface QueueView {
   name: string;
+  type: "classic" | "quorum";
   ready: number;
+  /** Messages held back by delayed retry or delivery time. */
+  delayed: number;
+  /** Dead letters waiting for their target (at-least-once). */
+  pendingDeadLetters: number;
+  /** Effective delivery limit, or null. */
+  deliveryLimit: number | null;
+  /** Single active consumer currently receiving (consumer id), or null. */
+  activeConsumer: string | null;
   unacked: number;
   readyBytes: number;
   enqueued: number;
@@ -143,7 +157,7 @@ interface ConsumerRt {
   view: Omit<ConsumerView, "unacked" | "buffered" | "busy" | "active">;
 }
 
-type QueueCounters = Omit<QueueView, "name" | "ready" | "unacked" | "readyBytes" | "messages">;
+type QueueCounters = Omit<QueueView, "name" | "type" | "ready" | "delayed" | "pendingDeadLetters" | "deliveryLimit" | "activeConsumer" | "unacked" | "readyBytes" | "messages">;
 
 function bindingKey(source: string, destinationType: string, destination: string, routingKey: string, args: unknown): string {
   return `${source}\u0000${destinationType}\u0000${destination}\u0000${routingKey}\u0000${JSON.stringify(args)}`;
@@ -200,7 +214,9 @@ export class Simulation {
   }
 
   private warnings(target: string, ws: DeclareWarning[]): void {
-    for (const w of ws) this.issue(target, w.code === "not-simulated-yet" ? "error" : "warning", `declare.${w.code}`, { argument: w.argument });
+    for (const w of ws) {
+      this.issue(target, w.code === "not-simulated-yet" ? "error" : "warning", `declare.${w.code}`, { argument: w.argument, queueType: w.queueType ?? "" });
+    }
   }
 
   private build(): void {
@@ -369,6 +385,7 @@ export class Simulation {
     if (Object.keys(spec.headers).length > 0) props.headers = { ...spec.headers };
     if (spec.priority !== null) props.priority = spec.priority;
     if (spec.expiration !== null) props.expiration = String(spec.expiration);
+    if (spec.delayMs !== null) props.headers = { ...props.headers, "x-opt-delivery-time": this.scheduler.now + spec.delayMs };
 
     p.sent++;
     this.publishing = p;
@@ -402,6 +419,7 @@ export class Simulation {
       consumerTag: tag,
       prefetch: c.spec.prefetch,
       autoAck: c.spec.autoAck,
+      priority: c.spec.priority,
       onDelivery: (d) => {
         c.buffer.push(d);
         this.processNext(c);
@@ -443,17 +461,27 @@ export class Simulation {
       const failed = c.spec.failureRate > 0 && this.rng.next() < c.spec.failureRate;
       if (!failed) this.broker.ack(c.tag, d.deliveryTag);
       else if (c.spec.onFailure === "requeue") this.broker.nack(c.tag, d.deliveryTag, { requeue: true });
-      else this.broker.reject(c.tag, d.deliveryTag, false);
+      else this.broker.reject(c.tag, d.deliveryTag, c.spec.onFailure === "reject-requeue");
     }
     this.processNext(c);
     this.afterEvent();
+  }
+
+  /** The broker cancelled this consumer (timeout): the client forgets its in-flight work. */
+  private dropTimedOut(c: ConsumerRt): void {
+    if (c.timer) this.scheduler.cancel(c.timer);
+    c.timer = null;
+    c.buffer = [];
+    c.current = null;
+    if (c.tag !== null) this.consumerByTag.delete(c.tag);
+    c.tag = null;
   }
 
   // ---------------------------------------------------------------- expiry
 
   /** Keeps exactly one expiry event scheduled at the earliest TTL deadline. */
   private afterEvent(): void {
-    const t = this.broker.nextExpiry();
+    const t = this.broker.nextWakeup();
     if (t === null) return;
     const at = Math.max(t, this.scheduler.now);
     if (this.expiryEvent && !this.expiryEvent.cancelled && this.expiryAt <= at) return;
@@ -546,7 +574,9 @@ export class Simulation {
           rt.view.delivered++;
           this.pulse(edgeIds.consumer(rt.spec.id), "msg");
         }
-        this.record("delivered", e.messageId, { queue: e.queue, consumer: this.consumerName(e.consumerTag), redelivered: e.redelivered, tag: e.deliveryTag });
+        this.record("delivered", e.messageId, {
+          queue: e.queue, consumer: this.consumerName(e.consumerTag), redelivered: e.redelivered, tag: e.deliveryTag, count: e.deliveryCount,
+        });
         break;
       }
       case "acked": {
@@ -563,11 +593,30 @@ export class Simulation {
           if (e.requeue) rt.view.requeued++;
           else rt.view.rejected++;
         }
-        this.record("nacked", e.messageId, { queue: e.queue, consumer: this.consumerName(e.consumerTag), requeue: e.requeue, tag: e.deliveryTag });
+        this.record("nacked", e.messageId, {
+          queue: e.queue, consumer: this.consumerName(e.consumerTag), requeue: e.requeue, tag: e.deliveryTag, method: e.method,
+        });
         break;
       }
-      case "requeued":
-        this.record("requeued", e.messageId, { queue: e.queue });
+      case "requeued": {
+        const params: TraceEvent["params"] = {
+          queue: e.queue, cause: e.cause, count: e.deliveryCount, position: this.broker.queue(e.queue)?.settings.requeue ?? "front",
+        };
+        if (e.delayedUntil !== null) params["until"] = e.delayedUntil;
+        this.record("requeued", e.messageId, params);
+        break;
+      }
+      case "dead-letter-pending":
+        this.record("dead-letter-pending", e.messageId, { queue: e.queue, reason: e.reason });
+        break;
+      case "consumer-timeout": {
+        const rt = this.consumerByTag.get(e.consumerTag);
+        this.record("consumer-timeout", null, { queue: e.queue, consumer: this.consumerName(e.consumerTag), closed: e.closed });
+        if (rt) this.dropTimedOut(rt);
+        break;
+      }
+      case "active-consumer":
+        this.record("active-consumer", null, { queue: e.queue, consumer: this.consumerName(e.consumerTag) });
         break;
       case "dead-lettered": {
         const c = this.counters(e.queue);
@@ -608,10 +657,14 @@ export class Simulation {
       const q = this.broker.queue(name);
       const c = this.queueCounters.get(id);
       if (!q || !c) continue;
+      const active = this.broker.activeConsumerOf(name);
       queues[id] = {
-        name, ready: q.readyCount, unacked: this.broker.unackedCount(name), readyBytes: q.readyBytes, ...c,
+        name, type: q.type, ready: q.readyCount, delayed: q.delayedCount, pendingDeadLetters: q.pendingDeadLetters.length,
+        deliveryLimit: q.settings.deliveryLimit, activeConsumer: active === null ? null : (this.consumerByTag.get(active)?.spec.id ?? null),
+        unacked: this.broker.unackedCount(name), readyBytes: q.readyBytes, ...c,
         messages: q.list(MESSAGE_VIEW_LIMIT).map((qm) => ({
-          id: qm.message.id, exchange: qm.message.exchange, routingKey: qm.message.routingKey, priority: qm.priority,
+          id: qm.message.id, deliveryCount: qm.deliveryCount, availableAt: qm.availableAt,
+          exchange: qm.message.exchange, routingKey: qm.message.routingKey, priority: qm.priority,
           redelivered: qm.redelivered, enqueuedAt: qm.enqueuedAt, expiresAt: qm.expiresAt, bodySize: qm.message.bodySize,
           properties: qm.message.properties,
         })),
