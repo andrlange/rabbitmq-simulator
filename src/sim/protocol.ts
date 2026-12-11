@@ -1,0 +1,35 @@
+/** Messages between the UI thread and the simulation host (Web Worker or in-thread fallback). */
+import type { Scenario } from "../engine/scenario";
+import type { Pulse, SimState, TraceEvent } from "../engine/simulation";
+
+export const SPEEDS = [0.25, 0.5, 1, 2, 5, 10, 25, 50] as const;
+
+export type SimCommand =
+  | { type: "load"; scenario: Scenario }
+  | { type: "play" }
+  | { type: "pause" }
+  | { type: "step" }
+  | { type: "reset" }
+  | { type: "speed"; speed: number }
+  | { type: "publish"; producerId: string }
+  | { type: "consumer"; consumerId: string; active: boolean }
+  | { type: "purge"; queueId: string };
+
+export interface HostSnapshot extends SimState {
+  running: boolean;
+  speed: number;
+  /** The host could not process all events in real time. */
+  overloaded: boolean;
+  /** Increases on every load or reset: the UI clears its trace. */
+  generation: number;
+  events: TraceEvent[];
+  pulses: Pulse[];
+}
+
+export type SimMessage = { type: "snapshot"; snapshot: HostSnapshot } | { type: "error"; message: string };
+
+const COMMANDS = new Set(["load", "play", "pause", "step", "reset", "speed", "publish", "consumer", "purge"]);
+
+export function isSimCommand(v: unknown): v is SimCommand {
+  return typeof v === "object" && v !== null && "type" in v && typeof v.type === "string" && COMMANDS.has(v.type);
+}

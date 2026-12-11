@@ -1,0 +1,70 @@
+/** Visual connections derived from a scenario (canvas edges and list view). */
+import { DEFAULT_EXCHANGE_ID, type ExchangeSpec, type Scenario } from "../../engine/scenario";
+import { edgeIds, formatHeaderValue } from "../../engine/simulation";
+
+export type EdgeVariant = "producer" | "direct" | "binding" | "consumer" | "deadLetter" | "alternate";
+
+export interface EdgeModel {
+  id: string;
+  source: string;
+  target: string;
+  variant: EdgeVariant;
+  /** Label shown on the tube (routing key, header match), already formatted. */
+  label: string | null;
+  bindingId: string | null;
+}
+
+export function bindingLabel(x: ExchangeSpec | undefined, routingKey: string, args: Record<string, unknown>): string | null {
+  if (!x || x.type === "fanout") return null;
+  if (x.type === "headers") {
+    const match = typeof args["x-match"] === "string" ? args["x-match"] : "all";
+    const pairs = Object.entries(args)
+      .filter(([k]) => k !== "x-match")
+      .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`);
+    return `${match}: ${pairs.join(", ") || "*"}`;
+  }
+  return routingKey === "" ? '""' : routingKey;
+}
+
+export function buildEdges(s: Scenario): EdgeModel[] {
+  const out: EdgeModel[] = [];
+  const exById = new Map(s.topology.exchanges.map((x) => [x.id, x]));
+  const queueByName = new Map(s.topology.queues.map((q) => [q.name, q.id]));
+
+  for (const p of s.clients.producers) {
+    if (p.exchange === null) continue;
+    if (p.exchange === DEFAULT_EXCHANGE_ID) {
+      for (const key of new Set(p.routingKeys)) {
+        const q = queueByName.get(key);
+        if (q !== undefined) out.push({ id: edgeIds.producerDirect(p.id, q), source: p.id, target: q, variant: "direct", label: null, bindingId: null });
+      }
+    } else if (exById.has(p.exchange)) {
+      out.push({ id: edgeIds.producer(p.id), source: p.id, target: p.exchange, variant: "producer", label: null, bindingId: null });
+    }
+  }
+  for (const b of s.topology.bindings) {
+    const args: Record<string, unknown> = { ...b.arguments };
+    out.push({
+      id: edgeIds.binding(b.id), source: b.source, target: b.destination, variant: "binding",
+      label: bindingLabel(exById.get(b.source), b.routingKey, args), bindingId: b.id,
+    });
+  }
+  for (const x of s.topology.exchanges) {
+    if (x.alternateExchange !== null && exById.has(x.alternateExchange)) {
+      out.push({ id: edgeIds.alternate(x.id), source: x.id, target: x.alternateExchange, variant: "alternate", label: null, bindingId: null });
+    }
+  }
+  for (const q of s.topology.queues) {
+    if (q.deadLetterExchange === null) continue;
+    let target: string | undefined;
+    if (q.deadLetterExchange !== DEFAULT_EXCHANGE_ID) target = exById.has(q.deadLetterExchange) ? q.deadLetterExchange : undefined;
+    else if (q.deadLetterRoutingKey !== null) target = queueByName.get(q.deadLetterRoutingKey);
+    if (target !== undefined) out.push({ id: edgeIds.deadLetter(q.id), source: q.id, target, variant: "deadLetter", label: q.deadLetterRoutingKey, bindingId: null });
+  }
+  for (const c of s.clients.consumers) {
+    if (c.queue !== null) out.push({ id: edgeIds.consumer(c.id), source: c.queue, target: c.id, variant: "consumer", label: null, bindingId: null });
+  }
+  return out;
+}
+
+export { formatHeaderValue };

@@ -24,7 +24,7 @@ export function TopBar() {
         value={version}
         onChange={(e) => isVersion(e.target.value) && setVersion(e.target.value)}
       >
-        {VERSIONS.map((v) => (
+        {VERSIONS.toReversed().map((v) => (
           <option key={v} value={v}>RabbitMQ {v}</option>
         ))}
       </select>

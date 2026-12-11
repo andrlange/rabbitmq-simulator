@@ -4,7 +4,10 @@ import { NavRail } from "./NavRail";
 import { usePrefs } from "./prefs";
 import { TopBar } from "./TopBar";
 import { useHashRoute } from "./useHashRoute";
-import { SimplePlaceholder, TopologyView } from "./views/Placeholder";
+import { LiveRegion } from "./LiveRegion";
+import { startSession } from "./topology/session";
+import { TopologyView } from "./topology/TopologyView";
+import { SimplePlaceholder } from "./views/Placeholder";
 import { VersionsView } from "./views/VersionsView";
 
 export function App() {
@@ -17,6 +20,8 @@ export function App() {
     if (theme === "system") delete root.dataset["theme"];
     else root.dataset["theme"] = theme;
   }, [theme]);
+
+  useEffect(() => { void startSession(); }, []);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -38,6 +43,7 @@ export function App() {
           </main>
         </div>
       </div>
+      <LiveRegion />
     </>
   );
 }

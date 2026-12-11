@@ -17,7 +17,8 @@ export function VersionsView() {
   const [filter, setFilter] = useState<ReleaseArea | "all">("all");
   const monthFmt = new Intl.DateTimeFormat(language, { year: "numeric", month: "long" });
 
-  const releases = RELEASES.map((r) => ({ ...r, items: r.items.filter((i) => filter === "all" || i.area === filter) })).filter(
+  // Newest first.
+  const releases = RELEASES.toReversed().map((r) => ({ ...r, items: r.items.filter((i) => filter === "all" || i.area === filter) })).filter(
     (r) => r.items.length > 0,
   );
 

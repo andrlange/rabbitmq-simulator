@@ -1,0 +1,447 @@
+/** Properties of the selected element; every option is version-gated with a visible reason. */
+import { type ReactNode, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { featureStatus } from "../../engine/features";
+import type { ExchangeType } from "../../engine/model";
+import type { OverflowMode } from "../../engine/queues/classic";
+import {
+  type ConsumerSpec,
+  DEFAULT_EXCHANGE_ID,
+  type ExchangeSpec,
+  PRODUCER_PATTERNS,
+  type ProducerPattern,
+  type ProducerSpec,
+  type QueueSpec,
+  type Scenario,
+} from "../../engine/scenario";
+import { type MessageView, formatHeaderValue } from "../../engine/simulation";
+import { simSend, useSim } from "../simStore";
+import { arrange, removeEdge, removeNode, renameQueue, select, update, useEditor } from "./editor";
+import { CheckField, KeyValueField, LinesField, NumberField, type Option, SelectField, TextField } from "./fields";
+import { useFormat } from "./format";
+import { gateReason } from "./gate";
+import { buildEdges } from "./graph";
+import { useProblems } from "./problems";
+
+const EXCHANGE_TYPES: ExchangeType[] = ["direct", "fanout", "topic", "headers"];
+const NONE = "@none";
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="insp-sec">
+      <h3>{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function ProblemsFor({ id }: { id: string }) {
+  const problems = useProblems().filter((p) => p.target === id);
+  if (problems.length === 0) return null;
+  return (
+    <ul className="insp-problems">
+      {problems.map((p) => (
+        <li key={p.text} className={p.level}>{p.text}</li>
+      ))}
+    </ul>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="stat">
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+function exchangeOptions(t: (k: string) => string, s: Scenario, opts: { none?: boolean; defaultEx?: boolean; exclude?: string }): Array<Option<string>> {
+  const out: Array<Option<string>> = [];
+  if (opts.none) out.push({ value: NONE, label: t("insp.none") });
+  if (opts.defaultEx) out.push({ value: DEFAULT_EXCHANGE_ID, label: t("exchange.defaultName") });
+  for (const x of s.topology.exchanges) if (x.id !== opts.exclude) out.push({ value: x.id, label: x.name || x.id });
+  return out;
+}
+
+// ------------------------------------------------------------------- exchange
+
+function ExchangeInspector({ x, s }: { x: ExchangeSpec; s: Scenario }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const hits = useSim((st) => st.snap?.bindings);
+  const set = (fn: (e: ExchangeSpec) => void): void => update((d) => { const e = d.topology.exchanges.find((y) => y.id === x.id); if (e) fn(e); });
+  const outgoing = s.topology.bindings.filter((b) => b.source === x.id);
+  const nameOf = (id: string): string => s.topology.queues.find((q) => q.id === id)?.name ?? s.topology.exchanges.find((e) => e.id === id)?.name ?? id;
+  return (
+    <>
+      <Section title={t("insp.settings")}>
+        <TextField label={t("insp.name")} value={x.name} mono onCommit={(v) => set((e) => { e.name = v; })} />
+        <SelectField label={t("insp.exchangeType")} value={x.type} options={EXCHANGE_TYPES.map((v) => ({ value: v, label: v }))} onChange={(v) => set((e) => { e.type = v; })} />
+        <CheckField label={t("insp.durable")} checked={x.durable} onChange={(v) => set((e) => { e.durable = v; })} />
+        <CheckField label={t("exchange.internal")} hint={t("insp.internalHint")} checked={x.internal} onChange={(v) => set((e) => { e.internal = v; })} />
+        <SelectField
+          label={t("insp.alternateExchange")} hint={t("insp.alternateHint")} value={x.alternateExchange ?? NONE}
+          options={exchangeOptions(t, s, { none: true, exclude: x.id })}
+          onChange={(v) => set((e) => { e.alternateExchange = v === NONE ? null : v; })}
+        />
+      </Section>
+      <Section title={t("insp.bindings")}>
+        {outgoing.length === 0 ? <p className="muted">{t("insp.noBindings")}</p> : (
+          <ul className="insp-links">
+            {outgoing.map((b) => (
+              <li key={b.id}>
+                <button type="button" className="link" onClick={() => select({ type: "edge", id: `b:${b.id}` })}>
+                  {nameOf(b.destination)}
+                </button>
+                {x.type !== "fanout" && x.type !== "headers" && <code>{b.routingKey === "" ? '""' : b.routingKey}</code>}
+                <span className="muted">{t("insp.hitsN", { n: f.num(hits?.[b.id] ?? 0) })}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="field-hint">{t("insp.bindingHowTo")}</p>
+      </Section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------- queue
+
+function MessageList({ queueId, messages }: { queueId: string; messages: MessageView[] }) {
+  const { t } = useTranslation();
+  if (messages.length === 0) return <p className="muted">{t("insp.queueEmpty")}</p>;
+  return (
+    <ol className="msg-list">
+      {messages.map((m) => (
+        <li key={m.id}>
+          <button type="button" className="link" onClick={() => select({ type: "message", queueId, messageId: m.id })}>
+            <span className="mono">#{m.id}</span> <code>{m.routingKey === "" ? '""' : m.routingKey}</code>
+            {m.priority > 0 && <span className="muted"> {t("insp.priorityN", { n: m.priority })}</span>}
+            {m.redelivered && <span className="muted"> {t("insp.redelivered")}</span>}
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function QueueInspector({ q, s }: { q: QueueSpec; s: Scenario }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const v = s.rabbitmqVersion;
+  const view = useSim((st) => st.snap?.queues[q.id]);
+  const rate = useSim((st) => st.rates[q.id]);
+  const set = (fn: (e: QueueSpec) => void): void => update((d) => { const e = d.topology.queues.find((y) => y.id === q.id); if (e) fn(e); });
+  const overflowGate = gateReason(t, "queue.overflow.rejectPublish", v);
+  const overflowOptions: Array<Option<OverflowMode>> = [
+    { value: "drop-head", label: "drop-head" },
+    { value: "reject-publish", label: "reject-publish", disabledReason: overflowGate },
+    { value: "reject-publish-dlx", label: "reject-publish-dlx", disabledReason: gateReason(t, "queue.overflow.rejectPublishDlx", v) },
+  ];
+  const lazyStatus = featureStatus("queue.classic.lazyMode", v);
+  const lazyHint = lazyStatus === "unavailable" ? t("gate.since", { version: "3.6" }) : lazyStatus === "removed" ? t("gate.noEffect", { version: "3.12" }) : t("insp.lazyHint");
+  const extra = Object.entries(q.extraArguments);
+  return (
+    <>
+      <Section title={t("insp.live")}>
+        <dl className="stats">
+          <Stat label={t("metrics.ready")} value={f.num(view?.ready ?? 0)} />
+          <Stat label={t("metrics.unacked")} value={f.num(view?.unacked ?? 0)} />
+          <Stat label={t("metrics.inRate")} value={f.rate(rate?.in ?? 0)} />
+          <Stat label={t("metrics.outRate")} value={f.rate(rate?.out ?? 0)} />
+          <Stat label={t("metrics.deadLettered")} value={f.num(view?.deadLettered ?? 0)} />
+          <Stat label={t("metrics.dropped")} value={f.num(view?.dropped ?? 0)} />
+        </dl>
+        <h4>{t("insp.messages")}</h4>
+        <MessageList queueId={q.id} messages={view?.messages ?? []} />
+        <button type="button" className="ctl small" onClick={() => simSend({ type: "purge", queueId: q.id })} disabled={(view?.ready ?? 0) === 0}>
+          {t("insp.purge")}
+        </button>
+      </Section>
+      <Section title={t("insp.settings")}>
+        <TextField label={t("insp.name")} hint={t("insp.queueNameHint")} value={q.name} mono onCommit={(n) => renameQueue(q.id, n)} />
+        <CheckField label={t("insp.durable")} checked={q.durable} onChange={(b) => set((e) => { e.durable = b; })} />
+        <NumberField label={t("insp.messageTtl")} unit="ms" nullable placeholder={t("insp.unlimited")} value={q.messageTtl} onCommit={(n) => set((e) => { e.messageTtl = n; })} />
+        <NumberField label={t("insp.maxLength")} nullable placeholder={t("insp.unlimited")} value={q.maxLength} onCommit={(n) => set((e) => { e.maxLength = n; })} />
+        <NumberField label={t("insp.maxLengthBytes")} unit="B" nullable placeholder={t("insp.unlimited")} value={q.maxLengthBytes} onCommit={(n) => set((e) => { e.maxLengthBytes = n; })} />
+        <SelectField
+          label={t("insp.overflow")} value={q.overflow ?? "drop-head"} options={overflowOptions}
+          disabled={overflowGate !== null} hint={overflowGate !== null ? t("insp.overflowOld", { reason: overflowGate }) : t("insp.overflowHint")}
+          onChange={(o) => set((e) => { e.overflow = o === "drop-head" ? null : o; })}
+        />
+        <NumberField label={t("insp.maxPriority")} max={255} nullable placeholder={t("insp.noPriority")} value={q.maxPriority} onCommit={(n) => set((e) => { e.maxPriority = n; })} />
+        <SelectField
+          label={t("insp.deadLetterExchange")} value={q.deadLetterExchange ?? NONE}
+          options={exchangeOptions(t, s, { none: true, defaultEx: true })}
+          onChange={(o) => set((e) => { e.deadLetterExchange = o === NONE ? null : o; })}
+        />
+        <TextField label={t("insp.deadLetterRoutingKey")} hint={t("insp.dlrkHint")} mono value={q.deadLetterRoutingKey ?? ""} onCommit={(k) => set((e) => { e.deadLetterRoutingKey = k === "" ? null : k; })} />
+        <CheckField label={t("insp.lazy")} hint={lazyHint} checked={q.lazy} disabled={lazyStatus === "unavailable"} onChange={(b) => set((e) => { e.lazy = b; })} />
+        {extra.length > 0 && (
+          <div className="field">
+            <span className="label">{t("insp.extraArguments")}</span>
+            <ul className="mono kv">{extra.map(([k, a]) => <li key={k}>{k}={formatHeaderValue(a)}</li>)}</ul>
+          </div>
+        )}
+      </Section>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------- producer
+
+function ProducerInspector({ p, s }: { p: ProducerSpec; s: Scenario }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const view = useSim((st) => st.snap?.producers[p.id]);
+  const set = (fn: (e: ProducerSpec) => void): void => update((d) => { const e = d.clients.producers.find((y) => y.id === p.id); if (e) fn(e); });
+  const patternOptions: Array<Option<ProducerPattern>> = PRODUCER_PATTERNS.map((v) => ({ value: v, label: t(`producer.pattern.${v}`) }));
+  return (
+    <>
+      <Section title={t("insp.live")}>
+        <dl className="stats">
+          <Stat label={t("metrics.published")} value={f.num(view?.published ?? 0)} />
+          <Stat label={t("metrics.unroutable")} value={f.num(view?.unroutable ?? 0)} />
+          <Stat label={t("metrics.returned")} value={f.num(view?.returned ?? 0)} />
+          <Stat label={t("metrics.nacked")} value={f.num(view?.nacked ?? 0)} />
+        </dl>
+        <button type="button" className="ctl small" onClick={() => simSend({ type: "publish", producerId: p.id })} disabled={p.exchange === null}>
+          {t("producer.publishOne")}
+        </button>
+      </Section>
+      <Section title={t("insp.settings")}>
+        <TextField label={t("insp.name")} value={p.name} onCommit={(v) => set((e) => { e.name = v; })} />
+        <SelectField
+          label={t("insp.publishTo")} value={p.exchange ?? NONE} options={exchangeOptions(t, s, { none: true, defaultEx: true })}
+          onChange={(v) => set((e) => { e.exchange = v === NONE ? null : v; })}
+        />
+        <LinesField
+          label={t("insp.routingKeys")} hint={p.exchange === DEFAULT_EXCHANGE_ID ? t("insp.routingKeysDefault") : t("insp.routingKeysHint")} value={p.routingKeys}
+          onCommit={(v) => set((e) => { const keys = v.filter((k, i) => k !== "" || i === 0); e.routingKeys = keys.length > 0 ? keys : [""]; })}
+        />
+        <SelectField label={t("insp.pattern")} value={p.pattern} options={patternOptions} onChange={(v) => set((e) => { e.pattern = v; })} />
+        {(p.pattern === "constant" || p.pattern === "poisson") && (
+          <NumberField label={t("insp.rate")} unit={t("unit.perSecond")} min={0.01} max={10000} step={0.01} value={p.rate} onCommit={(v) => set((e) => { e.rate = v ?? 1; })} />
+        )}
+        {p.pattern === "burst" && (
+          <>
+            <NumberField label={t("insp.burstSize")} min={1} value={p.burstSize} onCommit={(v) => set((e) => { e.burstSize = v ?? 1; })} />
+            <NumberField label={t("insp.burstInterval")} unit="ms" min={1} value={p.burstIntervalMs} onCommit={(v) => set((e) => { e.burstIntervalMs = v ?? 1000; })} />
+          </>
+        )}
+        <NumberField label={t("insp.limit")} min={1} nullable placeholder={t("insp.unlimited")} value={p.limit} onCommit={(v) => set((e) => { e.limit = v; })} />
+      </Section>
+      <Section title={t("insp.messageProps")}>
+        <NumberField label={t("insp.bodySize")} unit="B" value={p.bodySize} onCommit={(v) => set((e) => { e.bodySize = v ?? 0; })} />
+        <CheckField label={t("insp.persistent")} checked={p.persistent} onChange={(v) => set((e) => { e.persistent = v; })} />
+        <NumberField label={t("insp.priority")} max={255} nullable placeholder={t("insp.noPriority")} value={p.priority} onCommit={(v) => set((e) => { e.priority = v; })} />
+        <NumberField label={t("insp.expiration")} unit="ms" nullable placeholder={t("insp.unlimited")} value={p.expiration} onCommit={(v) => set((e) => { e.expiration = v; })} />
+        <KeyValueField label={t("insp.headers")} hint={t("insp.headersHint")} value={p.headers} onCommit={(v) => set((e) => { e.headers = v; })} />
+        <CheckField label={t("insp.mandatory")} hint={t("insp.mandatoryHint")} checked={p.mandatory} onChange={(v) => set((e) => { e.mandatory = v; })} />
+        <CheckField label={t("insp.confirms")} checked={p.confirms} onChange={(v) => set((e) => { e.confirms = v; })} />
+      </Section>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------- consumer
+
+function ConsumerInspector({ c, s }: { c: ConsumerSpec; s: Scenario }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const view = useSim((st) => st.snap?.consumers[c.id]);
+  const set = (fn: (e: ConsumerSpec) => void): void => update((d) => { const e = d.clients.consumers.find((y) => y.id === c.id); if (e) fn(e); });
+  const active = view?.active ?? c.active;
+  return (
+    <>
+      <Section title={t("insp.live")}>
+        <dl className="stats">
+          <Stat label={t("metrics.delivered")} value={f.num(view?.delivered ?? 0)} />
+          <Stat label={t("metrics.acked")} value={f.num(view?.acked ?? 0)} />
+          <Stat label={t("metrics.requeued")} value={f.num(view?.requeued ?? 0)} />
+          <Stat label={t("metrics.rejected")} value={f.num(view?.rejected ?? 0)} />
+          <Stat label={t("metrics.unacked")} value={f.num(view?.unacked ?? 0)} />
+          <Stat label={t("metrics.buffered")} value={f.num(view?.buffered ?? 0)} />
+        </dl>
+        <button type="button" className="ctl small" aria-pressed={active} disabled={c.queue === null} onClick={() => simSend({ type: "consumer", consumerId: c.id, active: !active })}>
+          {active ? t("consumer.stop") : t("consumer.start")}
+        </button>
+      </Section>
+      <Section title={t("insp.settings")}>
+        <TextField label={t("insp.name")} value={c.name} onCommit={(v) => set((e) => { e.name = v; })} />
+        <SelectField
+          label={t("insp.consumeFrom")} value={c.queue ?? NONE}
+          options={[{ value: NONE, label: t("insp.none") }, ...s.topology.queues.map((q) => ({ value: q.id, label: q.name || q.id }))]}
+          onChange={(v) => set((e) => { e.queue = v === NONE ? null : v; })}
+        />
+        <CheckField label={t("insp.autoAck")} hint={t("insp.autoAckHint")} checked={c.autoAck} onChange={(v) => set((e) => { e.autoAck = v; })} />
+        <NumberField label={t("insp.prefetch")} hint={t("insp.prefetchHint")} max={65535} value={c.prefetch} disabled={c.autoAck} onCommit={(v) => set((e) => { e.prefetch = v ?? 0; })} />
+        <NumberField label={t("insp.processing")} unit="ms" value={c.processingMs} onCommit={(v) => set((e) => { e.processingMs = v ?? 0; })} />
+        <SelectField
+          label={t("insp.distribution")} value={c.processing}
+          options={[{ value: "fixed", label: t("insp.fixed") }, { value: "exponential", label: t("insp.exponential") }]}
+          onChange={(v) => set((e) => { e.processing = v; })}
+        />
+        <NumberField label={t("insp.failureRate")} unit="%" max={100} value={Math.round(c.failureRate * 100)} onCommit={(v) => set((e) => { e.failureRate = (v ?? 0) / 100; })} />
+        <SelectField
+          label={t("insp.onFailure")} value={c.onFailure} disabled={c.autoAck}
+          options={[{ value: "requeue", label: t("insp.failRequeue") }, { value: "reject", label: t("insp.failReject") }]}
+          onChange={(v) => set((e) => { e.onFailure = v; })}
+        />
+        <CheckField label={t("insp.startActive")} checked={c.active} onChange={(v) => set((e) => { e.active = v; })} />
+      </Section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------- edges
+
+function EdgeInspector({ edgeId, s }: { edgeId: string; s: Scenario }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const hits = useSim((st) => st.snap?.bindings);
+  const edge = buildEdges(s).find((e) => e.id === edgeId);
+  if (!edge) return <p className="muted">{t("insp.gone")}</p>;
+  const nameOf = (id: string): string =>
+    s.topology.queues.find((q) => q.id === id)?.name ?? s.topology.exchanges.find((e) => e.id === id)?.name ??
+    s.clients.producers.find((p) => p.id === id)?.name ?? s.clients.consumers.find((c) => c.id === id)?.name ?? id;
+  const b = edge.bindingId !== null ? s.topology.bindings.find((x) => x.id === edge.bindingId) : undefined;
+  const src = b ? s.topology.exchanges.find((x) => x.id === b.source) : undefined;
+  const setB = (fn: (e: NonNullable<typeof b>) => void): void => update((d) => { const e = d.topology.bindings.find((y) => y.id === b?.id); if (e) fn(e); });
+  const withX = gateReason(t, "exchange.headers.withX", s.rabbitmqVersion);
+  const xMatch = typeof b?.arguments["x-match"] === "string" ? b.arguments["x-match"] : "all";
+  return (
+    <>
+      <p className="insp-route">
+        <button type="button" className="link" onClick={() => select({ type: "node", id: edge.source })}>{nameOf(edge.source)}</button>
+        <span aria-hidden="true"> → </span><span className="sr-only">{t("insp.to")}</span>
+        <button type="button" className="link" onClick={() => select({ type: "node", id: edge.target })}>{nameOf(edge.target)}</button>
+      </p>
+      <p className="muted">{t(`edgeHelp.${edge.variant}`)}</p>
+      {b && src && (
+        <Section title={t("insp.binding")}>
+          <dl className="stats"><Stat label={t("insp.routed")} value={f.num(hits?.[b.id] ?? 0)} /></dl>
+          <TextField
+            label={t("insp.routingKey")} mono value={b.routingKey} disabled={src.type === "fanout" || src.type === "headers"}
+            hint={src.type === "topic" ? t("insp.topicHint") : src.type === "fanout" || src.type === "headers" ? t("insp.keyIgnored", { type: src.type }) : undefined}
+            onCommit={(v) => setB((e) => { e.routingKey = v; })}
+          />
+          {src.type === "headers" && (
+            <>
+              <SelectField
+                label="x-match" value={xMatch}
+                options={[
+                  { value: "all", label: "all" }, { value: "any", label: "any" },
+                  { value: "all-with-x", label: "all-with-x", disabledReason: withX },
+                  { value: "any-with-x", label: "any-with-x", disabledReason: withX },
+                ]}
+                onChange={(v) => setB((e) => { e.arguments = { ...e.arguments, "x-match": v }; })}
+              />
+              <KeyValueField label={t("insp.matchHeaders")} hint={t("insp.matchHeadersHint")} value={b.arguments} omit={["x-match"]} onCommit={(v) => setB((e) => { e.arguments = v; })} />
+            </>
+          )}
+        </Section>
+      )}
+      <button type="button" className="ctl small danger" onClick={() => removeEdge(edgeId)}>{t("insp.disconnect")}</button>
+      {b && <ProblemsFor id={b.id} />}
+    </>
+  );
+}
+
+// -------------------------------------------------------------------- message
+
+function MessageInspector({ queueId, messageId }: { queueId: string; messageId: number }) {
+  const { t } = useTranslation();
+  const f = useFormat();
+  const live = useSim((st) => st.snap?.queues[queueId]?.messages.find((m) => m.id === messageId));
+  // Keep showing the last known copy after the message left the queue.
+  const [last, setLast] = useState<MessageView | undefined>(live);
+  if (live && live !== last) setLast(live);
+  const m = live ?? last;
+  if (!m) return <p className="muted">{t("insp.messageGone")}</p>;
+  const headers = Object.entries(m.properties.headers ?? {});
+  return (
+    <>
+      {!live && <p className="note">{t("insp.messageLeft")}</p>}
+      <dl className="props">
+        <dt>{t("insp.exchange")}</dt><dd className="mono">{m.exchange === "" ? t("exchange.defaultName") : m.exchange}</dd>
+        <dt>{t("insp.routingKey")}</dt><dd className="mono">{m.routingKey === "" ? '""' : m.routingKey}</dd>
+        <dt>{t("insp.priority")}</dt><dd className="mono">{m.properties.priority ?? "-"}</dd>
+        <dt>{t("insp.expiration")}</dt><dd className="mono">{m.properties.expiration ?? "-"}</dd>
+        <dt>{t("insp.deliveryMode")}</dt><dd className="mono">{m.properties.deliveryMode ?? "-"}</dd>
+        <dt>{t("insp.redelivered")}</dt><dd>{m.redelivered ? t("insp.yes") : t("insp.no")}</dd>
+        <dt>{t("insp.enqueuedAt")}</dt><dd className="mono">{f.time(m.enqueuedAt)}</dd>
+        <dt>{t("insp.expiresAt")}</dt><dd className="mono">{m.expiresAt === null ? "-" : f.time(m.expiresAt)}</dd>
+        <dt>{t("insp.bodySize")}</dt><dd className="mono">{f.bytes(m.bodySize)}</dd>
+      </dl>
+      <h4>{t("insp.headers")}</h4>
+      {headers.length === 0 ? <p className="muted">{t("insp.none")}</p> : (
+        <pre className="headers">{headers.map(([k, v]) => `${k}: ${JSON.stringify(v, null, 2)}`).join("\n")}</pre>
+      )}
+      <button type="button" className="ctl small" onClick={() => select({ type: "node", id: queueId })}>{t("insp.backToQueue")}</button>
+    </>
+  );
+}
+
+// ----------------------------------------------------------------- scenario
+
+function ScenarioInspector({ s }: { s: Scenario }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Section title={t("insp.scenario")}>
+        <TextField label={t("insp.name")} value={s.name} onCommit={(v) => update((d) => { d.name = v; })} />
+        <NumberField label={t("insp.seed")} hint={t("insp.seedHint")} max={4294967295} value={s.seed} onCommit={(v) => update((d) => { d.seed = v ?? 1; })} />
+        <button type="button" className="ctl small" onClick={arrange}>{t("insp.arrange")}</button>
+      </Section>
+      <p className="muted">{t("insp.nothingSelected")}</p>
+    </>
+  );
+}
+
+// --------------------------------------------------------------------- shell
+
+export function Inspector({ onClose }: { onClose?: () => void }) {
+  const { t } = useTranslation();
+  const s = useEditor((st) => st.scenario);
+  const sel = useEditor((st) => st.selection);
+
+  let title = t("insp.title");
+  let body: ReactNode = <ScenarioInspector s={s} />;
+  let removable: string | null = null;
+  if (sel?.type === "node") {
+    const x = s.topology.exchanges.find((e) => e.id === sel.id);
+    const q = s.topology.queues.find((e) => e.id === sel.id);
+    const p = s.clients.producers.find((e) => e.id === sel.id);
+    const c = s.clients.consumers.find((e) => e.id === sel.id);
+    removable = sel.id;
+    if (x) { title = `${t("kind.exchange")} ${x.name}`; body = <ExchangeInspector key={x.id} x={x} s={s} />; }
+    else if (q) { title = `${t("kind.queue")} ${q.name}`; body = <QueueInspector key={q.id} q={q} s={s} />; }
+    else if (p) { title = `${t("kind.producer")} ${p.name}`; body = <ProducerInspector key={p.id} p={p} s={s} />; }
+    else if (c) { title = `${t("kind.consumer")} ${c.name}`; body = <ConsumerInspector key={c.id} c={c} s={s} />; }
+    else removable = null;
+  } else if (sel?.type === "edge") {
+    title = t("insp.connection");
+    body = <EdgeInspector key={sel.id} edgeId={sel.id} s={s} />;
+  } else if (sel?.type === "message") {
+    title = t("insp.messageN", { id: sel.messageId });
+    body = <MessageInspector key={`${sel.queueId}:${sel.messageId}`} queueId={sel.queueId} messageId={sel.messageId} />;
+  }
+
+  return (
+    <aside className="inspector" aria-labelledby="insp-title">
+      <div className="insp-head">
+        <h2 id="insp-title">{title}</h2>
+        {onClose && <button type="button" className="ctl icon small" onClick={onClose} aria-label={t("insp.close")}>×</button>}
+      </div>
+      <div className="insp-body">
+        {sel?.type === "node" && <ProblemsFor id={sel.id} />}
+        {body}
+        {removable !== null && (
+          <button type="button" className="ctl small danger" onClick={() => removeNode(removable)}>{t("insp.delete")}</button>
+        )}
+      </div>
+    </aside>
+  );
+}

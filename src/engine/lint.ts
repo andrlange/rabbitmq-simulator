@@ -1,0 +1,50 @@
+/**
+ * Static hints about a topology: things that work, but probably not as intended.
+ * Codes are mapped to text by the UI (lint.<code>).
+ */
+import { flowEdges } from "./layout";
+import { DEFAULT_EXCHANGE_ID, type Scenario } from "./scenario";
+import { topicMatches } from "./routing/topic";
+
+export interface LintHint {
+  target: string;
+  code: "queue.unbounded" | "exchange.noRoute" | "producer.keyUnroutable" | "consumer.unlimitedPrefetch" | "consumer.autoAckFailures";
+  params: Record<string, string>;
+}
+
+export function lint(s: Scenario): LintHint[] {
+  const hints: LintHint[] = [];
+  const incoming = new Set(flowEdges(s).map(([, b]) => b));
+
+  for (const q of s.topology.queues) {
+    const consumed = s.clients.consumers.some((c) => c.queue === q.id && c.active);
+    const bounded = q.messageTtl !== null || q.maxLength !== null || q.maxLengthBytes !== null;
+    if (incoming.has(q.id) && !consumed && !bounded) hints.push({ target: q.id, code: "queue.unbounded", params: { name: q.name } });
+  }
+
+  for (const x of s.topology.exchanges) {
+    const routes = s.topology.bindings.some((b) => b.source === x.id) || x.alternateExchange !== null;
+    if (incoming.has(x.id) && !routes) hints.push({ target: x.id, code: "exchange.noRoute", params: { name: x.name } });
+  }
+
+  const queueNames = new Set(s.topology.queues.map((q) => q.name));
+  for (const p of s.clients.producers) {
+    if (p.exchange === null) continue;
+    if (p.exchange === DEFAULT_EXCHANGE_ID) {
+      if (!p.routingKeys.some((k) => queueNames.has(k))) hints.push({ target: p.id, code: "producer.keyUnroutable", params: { name: p.name } });
+      continue;
+    }
+    const x = s.topology.exchanges.find((e) => e.id === p.exchange);
+    if (!x || x.alternateExchange !== null || (x.type !== "direct" && x.type !== "topic")) continue;
+    const keys = s.topology.bindings.filter((b) => b.source === x.id).map((b) => b.routingKey);
+    if (keys.length === 0) continue; // reported as exchange.noRoute
+    const matches = (k: string): boolean => keys.some((bk) => (x.type === "direct" ? bk === k : topicMatches(bk, k)));
+    if (!p.routingKeys.some(matches)) hints.push({ target: p.id, code: "producer.keyUnroutable", params: { name: p.name } });
+  }
+
+  for (const c of s.clients.consumers) {
+    if (!c.autoAck && c.prefetch === 0) hints.push({ target: c.id, code: "consumer.unlimitedPrefetch", params: { name: c.name } });
+    if (c.autoAck && c.failureRate > 0) hints.push({ target: c.id, code: "consumer.autoAckFailures", params: { name: c.name } });
+  }
+  return hints;
+}

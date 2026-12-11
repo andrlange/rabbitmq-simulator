@@ -14,6 +14,20 @@ There is no backend. You can open it as a single HTML file or run it as a contai
 
 Early development. What works today:
 
+- **Topology editor**: build producer → exchange → queue → consumer chains on a canvas
+  (drag and drop, or keyboard) or in an equivalent list view; an inspector for every
+  node, binding and message; undo/redo; automatic layout.
+- **Live simulation** in a Web Worker: producers with constant, random (Poisson) or burst
+  rates, consumers with prefetch, processing time and failure rate. Messages travel as
+  capsules through the tubes; an event trace, queue metrics and a problems list
+  (lint hints and version warnings) sit below the canvas.
+- **Demo catalog**: 15 ready-made queueing scenarios (work queue, pub/sub, routing,
+  topics, headers, retry with dead lettering, alternate exchange, overflow, priorities,
+  TTL, prefetch, auto-ack, exchange-to-exchange, mandatory). Stream and cluster demos are
+  listed and unlock with their milestones.
+- **Scenarios**: autosave in the browser (IndexedDB), named saves, import/export as JSON,
+  import/export of RabbitMQ `definitions.json`, and share links that carry the whole
+  scenario in the URL fragment (nothing is sent to a server).
 - **Simulation engine** (deterministic, fully tested): AMQP 0-9-1 routing with the
   direct, fanout, topic and headers exchanges, exchange-to-exchange bindings,
   alternate exchanges, CC/BCC, `mandatory` returns and publisher confirms.
@@ -24,8 +38,11 @@ Early development. What works today:
   version selector, responsive layout down to phones.
 - **Version guide**: what is new in each version from 3.5 to 4.4.
 
-Next up: the topology editor, then quorum queues, streams, protocols and cluster
-simulation. See [CLAUDE.md](CLAUDE.md) for the full scope and milestones.
+Throughput, latency and memory figures are model values, not measurements of a real
+broker.
+
+Next up: quorum queues, then streams, protocols and cluster simulation. See
+[CLAUDE.md](CLAUDE.md) for the full scope and milestones.
 
 The [design mock](mocks/index.html) shows where the UI is heading.
 
@@ -111,6 +128,10 @@ automatically from the bundle by `build/licenses.ts`.
 | [React](https://react.dev), react-dom, scheduler | MIT |
 | [i18next](https://www.i18next.com), react-i18next, html-parse-stringify | MIT |
 | [Zustand](https://github.com/pmndrs/zustand) | MIT |
+| [React Flow](https://reactflow.dev) (@xyflow/react, @xyflow/system), classcat, react-compiler-runtime | MIT |
+| [d3](https://d3js.org) modules: d3-color, d3-dispatch, d3-drag, d3-interpolate, d3-selection, d3-timer, d3-transition, d3-zoom | ISC |
+| d3-ease | BSD-3-Clause |
+| [Dexie](https://dexie.org) | Apache-2.0 |
 | [Atkinson Hyperlegible Next and Mono](https://www.brailleinstitute.org/freefont/) fonts, via [Fontsource](https://fontsource.org) | SIL Open Font License 1.1 |
 
 ### Container base image

@@ -1,4 +1,4 @@
-import { isAvailable } from "./features";
+import { featureStatus, isAvailable } from "./features";
 import {
   AmqpError,
   type Arguments,
@@ -14,13 +14,13 @@ import { ClassicQueue, type ClassicQueueSettings, type OverflowMode, type QueueD
 import { X_MATCH_VALUES } from "./routing/headers";
 import { route, type RoutingTopology } from "./routing/router";
 import type { Rng } from "./rng";
-import { type Version, isAtLeast } from "./version";
+import type { Version } from "./version";
 
 export type DeathReason = "rejected" | "expired" | "maxlen" | "delivery_limit";
 
 export type BrokerEvent =
   | { type: "published"; time: number; messageId: number; exchange: string; routingKey: string }
-  | { type: "routed"; time: number; messageId: number; queues: string[]; alternates: string[] }
+  | { type: "routed"; time: number; messageId: number; queues: string[]; alternates: string[]; bindings: BindingDef[] }
   | { type: "unroutable"; time: number; messageId: number; returned: boolean }
   | { type: "enqueued"; time: number; messageId: number; queue: string }
   | { type: "publish-rejected"; time: number; messageId: number; queue: string }
@@ -29,7 +29,7 @@ export type BrokerEvent =
   | { type: "acked"; time: number; messageId: number; queue: string; consumerTag: string; deliveryTag: number }
   | { type: "nacked"; time: number; messageId: number; queue: string; consumerTag: string; deliveryTag: number; requeue: boolean }
   | { type: "requeued"; time: number; messageId: number; queue: string }
-  | { type: "dead-lettered"; time: number; messageId: number; queue: string; reason: DeathReason; exchange: string; targets: string[] }
+  | { type: "dead-lettered"; time: number; messageId: number; queue: string; reason: DeathReason; exchange: string; targets: string[]; bindings: BindingDef[]; alternates: string[] }
   | { type: "discarded"; time: number; messageId: number; queue: string; reason: DeathReason | "dead-letter-cycle" }
   | { type: "purged"; time: number; queue: string; count: number };
 
@@ -181,6 +181,11 @@ export class Broker {
     return n;
   }
 
+  /** Unacknowledged deliveries held by one consumer, or null if the tag is unknown. */
+  consumerUnacked(consumerTag: string): number | null {
+    return this.consumers.get(consumerTag)?.unacked.size ?? null;
+  }
+
   /** Earliest moment a ready message can expire, across all queues. */
   nextExpiry(): number | null {
     let min: number | null = null;
@@ -252,7 +257,8 @@ export class Broker {
     let overflow: OverflowMode = "drop-head";
     const ov = args["x-overflow"];
     if (ov !== undefined) {
-      if (!isAtLeast(v, "3.7")) {
+      // x-overflow arrived together with reject-publish (3.7).
+      if (!isAvailable("queue.overflow.rejectPublish", v)) {
         warnings.push({ code: "ignored-in-version", argument: "x-overflow" });
       } else if (ov === "drop-head" || ov === "reject-publish" || (ov === "reject-publish-dlx" && isAvailable("queue.overflow.rejectPublishDlx", v))) {
         overflow = ov;
@@ -271,8 +277,9 @@ export class Broker {
     }
 
     if (args["x-queue-mode"] !== undefined) {
-      if (!isAtLeast(v, "3.6")) warnings.push({ code: "ignored-in-version", argument: "x-queue-mode" });
-      else if (!isAvailable("queue.classic.lazyMode", v)) warnings.push({ code: "no-effect-in-version", argument: "x-queue-mode" });
+      const lazy = featureStatus("queue.classic.lazyMode", v);
+      if (lazy === "unavailable") warnings.push({ code: "ignored-in-version", argument: "x-queue-mode" });
+      else if (lazy === "removed") warnings.push({ code: "no-effect-in-version", argument: "x-queue-mode" });
     }
 
     const dlx = args["x-dead-letter-exchange"];
@@ -366,7 +373,7 @@ export class Broker {
       this.emit({ type: "confirmed", time: this.now, messageId: message.id, ack: true });
       return { messageId: message.id, queues: [], returned, confirm: "ack" };
     }
-    this.emit({ type: "routed", time: this.now, messageId: message.id, queues: r.queues, alternates: r.alternates });
+    this.emit({ type: "routed", time: this.now, messageId: message.id, queues: r.queues, alternates: r.alternates, bindings: r.bindings });
 
     let anyRejected = false;
     for (const qName of r.queues) {
@@ -639,7 +646,7 @@ export class Broker {
     // dropped, unless a consumer rejected it somewhere along the way.
     const rejectedOnce = deaths.some((d) => d["reason"] === "rejected");
     const targets = r.queues.filter((t) => rejectedOnce || !deaths.some((d) => d["queue"] === t));
-    this.emit({ type: "dead-lettered", time: now, messageId: msg.id, queue: q.name, reason, exchange: dlx, targets });
+    this.emit({ type: "dead-lettered", time: now, messageId: msg.id, queue: q.name, reason, exchange: dlx, targets, bindings: r.bindings, alternates: r.alternates });
     if (targets.length === 0 && r.queues.length > 0) {
       this.emit({ type: "discarded", time: now, messageId: msg.id, queue: q.name, reason: "dead-letter-cycle" });
     }

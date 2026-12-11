@@ -16,6 +16,8 @@ export interface RouteResult {
   exchanges: string[];
   /** Alternate exchanges that were used because an exchange could not route. */
   alternates: string[];
+  /** Bindings the message travelled through (for visualisation). */
+  bindings: BindingDef[];
 }
 
 function bindingMatches(ex: ExchangeDef, b: BindingDef, routingKeys: readonly string[], headers: Headers | undefined): boolean {
@@ -46,7 +48,7 @@ export function route(
   routingKeys: readonly string[],
   headers: Headers | undefined,
 ): RouteResult {
-  const result: RouteResult = { queues: [], exchanges: [], alternates: [] };
+  const result: RouteResult = { queues: [], exchanges: [], alternates: [], bindings: [] };
   const queueSet = new Set<string>();
   const visited = new Set<string>();
   const work: string[] = [exchangeName];
@@ -77,10 +79,12 @@ export function route(
       if (b.destinationType === "queue") {
         if (topo.queues.has(b.destination)) {
           matched++;
+          result.bindings.push(b);
           addQueue(b.destination);
         }
       } else if (topo.exchanges.has(b.destination)) {
         matched++;
+        result.bindings.push(b);
         work.push(b.destination);
       }
     }

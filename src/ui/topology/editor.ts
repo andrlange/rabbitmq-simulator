@@ -1,0 +1,258 @@
+/** Editor state: the scenario being edited, selection, undo/redo. */
+import { create } from "zustand";
+import { nextId } from "../../engine/builder";
+import { autoLayout } from "../../engine/layout";
+import {
+  DEFAULT_EXCHANGE_ID,
+  type NodeKind,
+  type Point,
+  type Scenario,
+  defaultConsumer,
+  defaultExchange,
+  defaultProducer,
+  defaultQueue,
+  emptyScenario,
+  nodeKind,
+} from "../../engine/scenario";
+import type { Version } from "../../engine/version";
+
+export type Selection =
+  | { type: "node"; id: string }
+  | { type: "edge"; id: string }
+  | { type: "message"; queueId: string; messageId: number }
+  | null;
+
+export type ConnectResult = { ok: true; created: Selection } | { ok: false };
+
+const HISTORY = 100;
+
+interface EditorState {
+  scenario: Scenario;
+  selection: Selection;
+  past: Scenario[];
+  future: Scenario[];
+  /** Id of the demo the scenario came from, if any. */
+  origin: string | null;
+  /** Counts scenario loads and re-layouts (the canvas fits the view on change). */
+  loads: number;
+}
+
+export const useEditor = create<EditorState>(() => ({
+  scenario: emptyScenario(),
+  selection: null,
+  past: [],
+  future: [],
+  origin: null,
+  loads: 0,
+}));
+
+const get = (): EditorState => useEditor.getState();
+
+export function loadScenario(scenario: Scenario, origin: string | null = null): void {
+  const s = structuredClone(scenario);
+  if (Object.keys(s.layout).length === 0) s.layout = autoLayout(s);
+  useEditor.setState((st) => ({ scenario: s, selection: null, past: [], future: [], origin, loads: st.loads + 1 }));
+}
+
+/** Applies a change to a copy of the scenario. `history: false` for drags and version switches. */
+export function update(fn: (draft: Scenario) => void, history = true): void {
+  const cur = get().scenario;
+  const draft = structuredClone(cur);
+  fn(draft);
+  useEditor.setState((st) => ({
+    scenario: draft,
+    past: history ? [...st.past, cur].slice(-HISTORY) : st.past,
+    future: history ? [] : st.future,
+  }));
+}
+
+export function undo(): void {
+  const { past, scenario, future } = get();
+  const prev = past.at(-1);
+  if (!prev) return;
+  useEditor.setState({ scenario: prev, past: past.slice(0, -1), future: [scenario, ...future], selection: validSelection(prev, get().selection) });
+}
+
+export function redo(): void {
+  const { past, scenario, future } = get();
+  const next = future[0];
+  if (!next) return;
+  useEditor.setState({ scenario: next, past: [...past, scenario], future: future.slice(1), selection: validSelection(next, get().selection) });
+}
+
+function validSelection(s: Scenario, sel: Selection): Selection {
+  if (sel?.type === "node" && nodeKind(s, sel.id) === null) return null;
+  return sel;
+}
+
+export function select(selection: Selection): void {
+  useEditor.setState({ selection });
+}
+
+export function setVersion(v: Version): void {
+  if (get().scenario.rabbitmqVersion !== v) update((d) => { d.rabbitmqVersion = v; }, false);
+}
+
+// ----------------------------------------------------------------- nodes
+
+const BASE_NAME: Record<NodeKind, string> = { producer: "producer", exchange: "exchange", queue: "queue", consumer: "consumer" };
+
+function uniqueName(s: Scenario, kind: NodeKind): string {
+  const names = new Set([
+    ...s.topology.exchanges.map((x) => x.name), ...s.topology.queues.map((x) => x.name),
+    ...s.clients.producers.map((x) => x.name), ...s.clients.consumers.map((x) => x.name),
+  ]);
+  for (let i = 1; ; i++) {
+    const n = `${BASE_NAME[kind]}-${i}`;
+    if (!names.has(n)) return n;
+  }
+}
+
+export function addNode(kind: NodeKind, at: Point): string {
+  let id = "";
+  update((d) => {
+    const name = uniqueName(d, kind);
+    switch (kind) {
+      case "exchange":
+        id = nextId(d, "exchange");
+        d.topology.exchanges.push(defaultExchange(id, name));
+        break;
+      case "queue":
+        id = nextId(d, "queue");
+        d.topology.queues.push(defaultQueue(id, name));
+        break;
+      case "producer":
+        id = nextId(d, "producer");
+        d.clients.producers.push(defaultProducer(id, name));
+        break;
+      case "consumer":
+        id = nextId(d, "consumer");
+        d.clients.consumers.push(defaultConsumer(id, name));
+        break;
+      default:
+        break;
+    }
+    d.layout[id] = { x: Math.round(at.x), y: Math.round(at.y) };
+  });
+  select({ type: "node", id });
+  return id;
+}
+
+/** Removes a node and every reference to it. */
+export function removeNode(id: string): void {
+  update((d) => {
+    d.topology.exchanges = d.topology.exchanges.filter((x) => x.id !== id);
+    d.topology.queues = d.topology.queues.filter((x) => x.id !== id);
+    d.clients.producers = d.clients.producers.filter((x) => x.id !== id);
+    d.clients.consumers = d.clients.consumers.filter((x) => x.id !== id);
+    d.topology.bindings = d.topology.bindings.filter((b) => b.source !== id && b.destination !== id);
+    for (const x of d.topology.exchanges) if (x.alternateExchange === id) x.alternateExchange = null;
+    for (const q of d.topology.queues) if (q.deadLetterExchange === id) q.deadLetterExchange = null;
+    for (const p of d.clients.producers) if (p.exchange === id) p.exchange = null;
+    for (const c of d.clients.consumers) if (c.queue === id) c.queue = null;
+    delete d.layout[id];
+  });
+  select(null);
+}
+
+/** Removes a connection: binding, or the reference behind a producer/consumer/dead-letter/alternate edge. */
+export function removeEdge(edgeId: string): void {
+  const [kind, rest = ""] = edgeId.split(/:(.*)/s);
+  const ownerId = rest.split(">")[0] ?? "";
+  update((d) => {
+    if (kind === "b") d.topology.bindings = d.topology.bindings.filter((b) => b.id !== rest);
+    else if (kind === "p") for (const p of d.clients.producers) { if (p.id === ownerId) p.exchange = null; }
+    else if (kind === "c") for (const c of d.clients.consumers) { if (c.id === ownerId) c.queue = null; }
+    else if (kind === "d") for (const q of d.topology.queues) { if (q.id === ownerId) q.deadLetterExchange = null; }
+    else if (kind === "a") for (const x of d.topology.exchanges) { if (x.id === ownerId) x.alternateExchange = null; }
+  });
+  select(null);
+}
+
+export function removeSelection(): void {
+  const sel = get().selection;
+  if (sel?.type === "node") removeNode(sel.id);
+  else if (sel?.type === "edge") removeEdge(sel.id);
+}
+
+/** Can a drag from `source` to `target` create something meaningful? */
+export function canConnect(s: Scenario, source: string, target: string): boolean {
+  if (source === target) return false;
+  const a = nodeKind(s, source);
+  const b = nodeKind(s, target);
+  return (
+    (a === "producer" && (b === "exchange" || b === "queue")) ||
+    (a === "exchange" && (b === "exchange" || b === "queue")) ||
+    (a === "queue" && (b === "consumer" || b === "exchange")) ||
+    (a === "consumer" && b === "queue")
+  );
+}
+
+/**
+ * Connects two nodes with the meaning their kinds imply:
+ * producer→exchange (publish to), producer→queue (default exchange),
+ * exchange→queue/exchange (binding), queue→consumer (consume),
+ * queue→exchange (dead-letter exchange).
+ */
+export function connect(source: string, target: string): ConnectResult {
+  const s = get().scenario;
+  if (!canConnect(s, source, target)) return { ok: false };
+  const a = nodeKind(s, source);
+  const b = nodeKind(s, target);
+  let created: Selection = null;
+  update((d) => {
+    if (a === "producer") {
+      const p = d.clients.producers.find((x) => x.id === source);
+      if (!p) return;
+      if (b === "exchange") p.exchange = target;
+      else {
+        p.exchange = DEFAULT_EXCHANGE_ID;
+        p.routingKeys = [d.topology.queues.find((q) => q.id === target)?.name ?? ""];
+      }
+      created = { type: "node", id: source };
+    } else if (a === "exchange") {
+      const x = d.topology.exchanges.find((e) => e.id === source);
+      const destName = d.topology.queues.find((q) => q.id === target)?.name ?? d.topology.exchanges.find((e) => e.id === target)?.name ?? "";
+      const routingKey = x?.type === "direct" ? destName : x?.type === "topic" ? "#" : "";
+      const id = nextId(d, "binding");
+      d.topology.bindings.push({ id, source, destination: target, routingKey, arguments: x?.type === "headers" ? { "x-match": "all" } : {} });
+      created = { type: "edge", id: `b:${id}` };
+    } else if (a === "queue" && b === "consumer") {
+      const c = d.clients.consumers.find((x) => x.id === target);
+      if (c) c.queue = source;
+      created = { type: "node", id: target };
+    } else if (a === "consumer") {
+      const c = d.clients.consumers.find((x) => x.id === source);
+      if (c) c.queue = target;
+      created = { type: "node", id: source };
+    } else if (a === "queue") {
+      const q = d.topology.queues.find((x) => x.id === source);
+      if (q) q.deadLetterExchange = target;
+      created = { type: "node", id: source };
+    }
+  });
+  select(created);
+  return { ok: true, created };
+}
+
+/** Renames a queue and keeps default-exchange producers and dead-letter keys pointing at it. */
+export function renameQueue(id: string, name: string): void {
+  update((d) => {
+    const q = d.topology.queues.find((x) => x.id === id);
+    if (!q) return;
+    const old = q.name;
+    q.name = name;
+    if (old === "") return;
+    for (const p of d.clients.producers) {
+      if (p.exchange === DEFAULT_EXCHANGE_ID) p.routingKeys = p.routingKeys.map((k) => (k === old ? name : k));
+    }
+    for (const other of d.topology.queues) {
+      if (other.deadLetterExchange === DEFAULT_EXCHANGE_ID && other.deadLetterRoutingKey === old) other.deadLetterRoutingKey = name;
+    }
+  });
+}
+
+export function arrange(): void {
+  update((d) => { d.layout = autoLayout(d); });
+  useEditor.setState((st) => ({ loads: st.loads + 1 }));
+}

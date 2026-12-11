@@ -1,0 +1,85 @@
+/** Turns engine codes into localized text. */
+import type { TFunction } from "i18next";
+import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import type { LintHint } from "../../engine/lint";
+import type { SimIssue, TraceEvent } from "../../engine/simulation";
+
+const REPLY_CODES = new Set([312, 403, 404, 405, 406, 530, 540]);
+
+export function replyText(t: TFunction, code: number): string {
+  return REPLY_CODES.has(code) ? t(`reply.${code}`) : t("reply.other", { code });
+}
+
+export function exchangeLabel(t: TFunction, name: string | number | boolean | undefined): string {
+  return name === "" || name === undefined ? t("exchange.defaultName") : String(name);
+}
+
+function reasonText(t: TFunction, reason: string | number | boolean | undefined): string {
+  return t(`reason.${String(reason)}`);
+}
+
+export function traceText(t: TFunction, e: TraceEvent): string {
+  const p = e.params;
+  switch (e.type) {
+    case "published": return t("trace.published", { producer: p["producer"], exchange: exchangeLabel(t, p["exchange"]), key: p["key"] === "" ? '""' : p["key"] });
+    case "routed": return t("trace.routed", { queues: p["queues"] });
+    case "unroutable": return t("trace.unroutable");
+    case "returned": return t("trace.returned");
+    case "enqueued": return t("trace.enqueued", { queue: p["queue"] });
+    case "publish-rejected": return t("trace.publishRejected", { queue: p["queue"] });
+    case "confirm-nack": return t("trace.confirmNack");
+    case "delivered": return t(p["redelivered"] === true ? "trace.redelivered" : "trace.delivered", { queue: p["queue"], consumer: p["consumer"] });
+    case "acked": return t("trace.acked", { consumer: p["consumer"] });
+    case "nacked": return t(p["requeue"] === true ? "trace.nackedRequeue" : "trace.nackedDrop", { consumer: p["consumer"] });
+    case "requeued": return t("trace.requeued", { queue: p["queue"] });
+    case "dead-lettered":
+      return t(p["count"] === 0 ? "trace.deadLetteredNowhere" : "trace.deadLettered", {
+        queue: p["queue"], reason: reasonText(t, p["reason"]), exchange: exchangeLabel(t, p["exchange"]), targets: p["targets"],
+      });
+    case "discarded": return t("trace.discarded", { queue: p["queue"], reason: reasonText(t, p["reason"]) });
+    case "purged": return t("trace.purged", { queue: p["queue"], count: p["count"] });
+    case "publish-error": return t("trace.publishError", { producer: p["producer"], error: replyText(t, Number(p["reply"])) });
+    case "consumer-started": return t("trace.consumerStarted", { consumer: p["consumer"], queue: p["queue"] });
+    case "consumer-cancelled": return t("trace.consumerCancelled", { consumer: p["consumer"] });
+    case "client-dropped": return t("trace.clientDropped", { consumer: p["consumer"], count: p["count"] });
+    default: return e.type;
+  }
+}
+
+export function issueText(t: TFunction, i: SimIssue, version: string): string {
+  if (i.code === "amqp") return `${replyText(t, Number(i.params["reply"]))}: ${String(i.params["detail"])}`;
+  return t(`issue.${i.code}`, { ...i.params, version });
+}
+
+export function lintText(t: TFunction, h: LintHint): string {
+  return t(`lint.${h.code}`, h.params);
+}
+
+export interface Formatters {
+  num: (n: number) => string;
+  /** Virtual time in seconds with one decimal. */
+  time: (ms: number) => string;
+  ms: (ms: number) => string;
+  rate: (perSecond: number) => string;
+  bytes: (n: number) => string;
+}
+
+export function useFormat(): Formatters {
+  const { i18n } = useTranslation();
+  const lang = i18n.language;
+  return useMemo(() => {
+    const int = new Intl.NumberFormat(lang, { maximumFractionDigits: 0 });
+    const sec = new Intl.NumberFormat(lang, { style: "unit", unit: "second", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const msF = new Intl.NumberFormat(lang, { style: "unit", unit: "millisecond", maximumFractionDigits: 0 });
+    const rateF = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
+    const byteF = new Intl.NumberFormat(lang, { style: "unit", unit: "byte", notation: "compact", unitDisplay: "narrow" });
+    return {
+      num: (n) => int.format(n),
+      time: (ms) => sec.format(ms / 1000),
+      ms: (ms) => (ms >= 10000 ? sec.format(ms / 1000) : msF.format(ms)),
+      rate: (r) => rateF.format(r),
+      bytes: (n) => byteF.format(n),
+    };
+  }, [lang]);
+}

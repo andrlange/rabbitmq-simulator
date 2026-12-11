@@ -33,6 +33,38 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+const MIT_TEXT = `Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
+
+/**
+ * Some MIT packages ship no LICENSE file but carry the copyright line in their source
+ * header. Rebuild the notice from that line plus the standard MIT text, so the
+ * copyright notice and permission notice still travel with every copy.
+ */
+function mitFromSource(root: string, pkg: Record<string, unknown>): string | null {
+  const main = typeof pkg["main"] === "string" ? pkg["main"] : "index.js";
+  const file = join(root, main);
+  if (!existsSync(file)) return null;
+  const copyright = /Copyright \(c\)[^\n*]+/.exec(readFileSync(file, "utf8").slice(0, 4000))?.[0].trim();
+  if (copyright === undefined) return null;
+  return `MIT License\n\n${copyright}\n(copyright line taken from ${main}; the package ships no LICENSE file)\n\n${MIT_TEXT}`;
+}
+
 function readNotice(root: string): PackageNotice | null {
   const pkgPath = join(root, "package.json");
   if (!existsSync(pkgPath)) return null;
@@ -42,12 +74,18 @@ function readNotice(root: string): PackageNotice | null {
   const files = readdirSync(root).filter((f) => /^(licen[cs]e|copying|notice)/i.test(f)).toSorted();
   const repo = pkg["repository"];
   const repoUrl = typeof repo === "string" ? repo : typeof repo === "object" && repo !== null && "url" in repo ? String(repo.url) : "";
+  const license = typeof pkg["license"] === "string" ? pkg["license"] : JSON.stringify(pkg["license"] ?? "UNKNOWN");
+  const texts = files.map((f) => readFileSync(join(root, f), "utf8").trim());
+  if (texts.length === 0 && license === "MIT") {
+    const rebuilt = mitFromSource(root, pkg);
+    if (rebuilt !== null) texts.push(rebuilt);
+  }
   return {
     name: String(pkg["name"]),
     version: String(pkg["version"]),
-    license: typeof pkg["license"] === "string" ? pkg["license"] : JSON.stringify(pkg["license"] ?? "UNKNOWN"),
+    license,
     homepage: typeof pkg["homepage"] === "string" ? pkg["homepage"] : repoUrl,
-    texts: files.map((f) => readFileSync(join(root, f), "utf8").trim()),
+    texts,
   };
 }
 

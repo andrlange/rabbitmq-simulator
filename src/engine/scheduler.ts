@@ -37,6 +37,11 @@ export class Scheduler {
     ev.cancelled = true;
   }
 
+  /** Time of the next pending event, or null if nothing is scheduled. */
+  nextTime(): number | null {
+    return this.peek()?.time ?? null;
+  }
+
   /** Runs the next event. Returns false if nothing is scheduled. */
   step(): boolean {
     for (;;) {

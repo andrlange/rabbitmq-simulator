@@ -47,12 +47,12 @@ docs). UI text comes only from i18n keys. The user talks to Claude in German.
 |---|---|---|
 | Build | **Vite 8** + **TypeScript 7** (native compiler), strict | fast, worker support, single-file plugin |
 | UI | **React 19** | largest ecosystem for node editors and accessible components |
-| Canvas (next) | **@xyflow/react** (React Flow) | mature graph editor (zoom, pan, minimap, custom nodes/edges) |
+| Canvas | **@xyflow/react** (React Flow) | mature graph editor (zoom, pan, minimap, custom nodes/edges) |
 | Accessible components (next) | **React Aria Components** | keyboard, focus, screen readers, overlays done right |
 | UI state | **Zustand** | small, selector based |
 | Simulation | own **engine in pure TS**; moves into a **Web Worker** with a small typed message bridge (no Comlink) | UI stays smooth; engine is framework-free and testable |
-| Persistence (next) | **Dexie** (IndexedDB); prefs in localStorage | versioned schemas with migrations; in-memory fallback |
-| Sharing (next) | scenario JSON → `CompressionStream` → base64url in the **URL fragment** (`#s=…`) | no dependency, no server; the fragment never reaches a host |
+| Persistence | **Dexie** (IndexedDB); prefs in localStorage | versioned schemas with migrations; in-memory fallback |
+| Sharing | scenario JSON → `CompressionStream` → base64url in the **URL fragment** (`#s=…`) | no dependency, no server; the fragment never reaches a host |
 | i18n | **i18next** + react-i18next; `Intl` for numbers/dates | EN, DE, ES, IT, FR, NL |
 | Charts (later) | **uPlot** | tiny and fast for live rates |
 | Styling | CSS custom properties (tokens) + plain CSS | full theme control, no utility-class look |
@@ -164,9 +164,13 @@ Milestones are the order of implementation. Every item is version-gated where ap
 - [ ] Exclusive / auto-delete queues and `x-expires` (needs connections), transactions
 - [ ] **Direct reply-to** (`amq.rabbitmq.reply-to`), RPC pattern
 - [ ] Policies and operator policies (priority, pattern, apply-to); "effective arguments" in the inspector
-- [ ] Simulation runner: producers/consumers with profiles on the scheduler, Web Worker bridge
-- [ ] Topology editor (React Flow) with equivalent list view; inspector; event trace; message inspector; live metrics
-- [ ] Scenario library: work queue, pub/sub, routing, topics, RPC, DLX retry, priority, TTL delay, alternate exchange
+- [x] Simulation runner: producers/consumers with profiles on the scheduler, Web Worker bridge (main-thread fallback)
+- [x] Topology editor (React Flow) with equivalent list view; inspector; event trace; message inspector; live metrics
+- [x] Scenario JSON and `definitions.json` import/export, share links, autosave and named saves
+- [x] Demo catalog (`src/data/catalog.ts`): work queue, pub/sub, routing, topics, headers, DLX retry, alternate exchange,
+  overflow, priority, TTL, prefetch, auto-ack, exchange-to-exchange, mandatory; stream and cluster demos are listed but
+  locked until M3/M5
+- [ ] RPC demo (needs direct reply-to)
 
 ### M2 – Quorum queues
 - `x-queue-type: quorum`, delivery limit (default 20 from 4.0), poison message handling,
@@ -269,8 +273,9 @@ Milestones are the order of implementation. Every item is version-gated where ap
 
 ## 7. Persistence
 
-- Dexie database `rmqsim` with `scenarios`, `snapshots`, `prefs`, `trainingProgress`; bump the
-  schema version and test migrations.
+- Dexie database `rmqsim` (`src/persistence/db.ts`), schema v1: `scenarios` (named saves) and
+  `session` (the autosaved current scenario). `snapshots` and `trainingProgress` come later;
+  bump the schema version and test migrations. Prefs stay in localStorage.
 - Debounced autosave of the current scenario; recently opened scenarios.
 - Scenario format `{ formatVersion, rabbitmqVersion, seed, topology, policies, clients, layout, cluster }`,
   validated on import.

@@ -1,0 +1,202 @@
+import {
+  Background,
+  BackgroundVariant,
+  type Connection,
+  Controls,
+  type EdgeChange,
+  type NodeChange,
+  ReactFlow,
+  useReactFlow,
+} from "@xyflow/react";
+import { type DragEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { LAYOUT } from "../../engine/layout";
+import { type NodeKind, type Point, type Scenario, nodeKind } from "../../engine/scenario";
+import { announce } from "../announce";
+import { useSim } from "../simStore";
+import { prefersReducedMotion } from "./animator";
+import { addNode, canConnect, connect, removeEdge, removeNode, select, update, useEditor } from "./editor";
+import { buildEdges } from "./graph";
+import { type TopoNode, nodeTypes } from "./nodes";
+import { PALETTE_MIME, isNodeKind } from "./Palette";
+import { TubeEdge, type TubeEdgeType } from "./TubeEdge";
+
+/** Fit options; padding is in pixels in React Flow 13. The bottom leaves room for retry loops below the nodes. */
+const FIT = { padding: { top: 24, left: 24, right: 48, bottom: 72 }, maxZoom: 1.1 } as const;
+
+const edgeTypes = { tube: TubeEdge };
+
+function nodeName(s: Scenario, id: string): string {
+  return (
+    s.topology.exchanges.find((x) => x.id === id)?.name ?? s.topology.queues.find((x) => x.id === id)?.name ??
+    s.clients.producers.find((x) => x.id === id)?.name ?? s.clients.consumers.find((x) => x.id === id)?.name ?? id
+  );
+}
+
+export function Canvas() {
+  const { t } = useTranslation();
+  const flow = useReactFlow<TopoNode, TubeEdgeType>();
+  const scenario = useEditor((s) => s.scenario);
+  const selection = useEditor((s) => s.selection);
+  const hits = useSim((s) => s.snap?.bindings);
+  const [drag, setDrag] = useState<Record<string, Point>>({});
+
+  // Fit the view whenever a different scenario is loaded.
+  useEffect(() => useEditor.subscribe((st, prev) => {
+    // Wait until React Flow has taken over the new positions before fitting.
+    if (st.loads !== prev.loads) setTimeout(() => void flow.fitView({ ...FIT, duration: prefersReducedMotion() ? 0 : 200 }), 50);
+  }), [flow]);
+
+  const nodes = useMemo<TopoNode[]>(() => {
+    const ids: Array<[string, NodeKind]> = [
+      ...scenario.clients.producers.map((x): [string, NodeKind] => [x.id, "producer"]),
+      ...scenario.topology.exchanges.map((x): [string, NodeKind] => [x.id, "exchange"]),
+      ...scenario.topology.queues.map((x): [string, NodeKind] => [x.id, "queue"]),
+      ...scenario.clients.consumers.map((x): [string, NodeKind] => [x.id, "consumer"]),
+    ];
+    return ids.map(([id, kind], i) => ({
+      id,
+      type: kind,
+      data: {},
+      position: drag[id] ?? scenario.layout[id] ?? { x: LAYOUT.x0 + (i % 4) * LAYOUT.colGap, y: LAYOUT.y0 + Math.floor(i / 4) * LAYOUT.rowGap },
+      selected: selection?.type === "node" && selection.id === id,
+      ariaLabel: `${t(`kind.${kind}`)} ${nodeName(scenario, id)}`,
+    }));
+  }, [scenario, selection, drag, t]);
+
+  const edges = useMemo<TubeEdgeType[]>(
+    () => buildEdges(scenario).map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      type: "tube",
+      selected: selection?.type === "edge" && selection.id === e.id,
+      data: { variant: e.variant, label: e.label, hits: e.bindingId !== null ? (hits?.[e.bindingId] ?? 0) : null },
+      ariaLabel: t(`edge.${e.variant}`, { source: nodeName(scenario, e.source), target: nodeName(scenario, e.target) }),
+    })),
+    [scenario, selection, hits, t],
+  );
+
+  const onNodesChange = useCallback((changes: Iterable<NodeChange<TopoNode>>) => {
+    const moved: Record<string, Point> = {};
+    let commit = false;
+    for (const c of changes) {
+      if (c.type === "position" && c.position) {
+        moved[c.id] = c.position;
+        if (!c.dragging) commit = true;
+      } else if (c.type === "select" && c.selected) select({ type: "node", id: c.id });
+      else if (c.type === "select" && !c.selected) {
+        const cur = useEditor.getState().selection;
+        if (cur?.type === "node" && cur.id === c.id) select(null);
+      }
+    }
+    if (Object.keys(moved).length === 0) return;
+    if (commit) {
+      setDrag({});
+      update((d) => { for (const [id, p] of Object.entries(moved)) d.layout[id] = { x: Math.round(p.x), y: Math.round(p.y) }; });
+    } else setDrag((cur) => ({ ...cur, ...moved }));
+  }, []);
+
+  const onNodeDragStop = useCallback(() => {
+    setDrag((cur) => {
+      if (Object.keys(cur).length > 0) update((d) => { for (const [id, p] of Object.entries(cur)) d.layout[id] = { x: Math.round(p.x), y: Math.round(p.y) }; });
+      return {};
+    });
+  }, []);
+
+  const onEdgesChange = useCallback((changes: Iterable<EdgeChange<TubeEdgeType>>) => {
+    for (const c of changes) {
+      if (c.type === "select" && c.selected) select({ type: "edge", id: c.id });
+      else if (c.type === "select" && !c.selected) {
+        const cur = useEditor.getState().selection;
+        if (cur?.type === "edge" && cur.id === c.id) select(null);
+      }
+    }
+  }, []);
+
+  const onConnect = useCallback((c: Connection) => {
+    const r = connect(c.source, c.target);
+    announce(r.ok ? t("announce.connected") : t("announce.cannotConnect"));
+  }, [t]);
+
+  const isValidConnection = useCallback(
+    (c: Connection | TubeEdgeType) => canConnect(useEditor.getState().scenario, c.source, c.target),
+    [],
+  );
+
+  const onDelete = useCallback(({ nodes: ns, edges: es }: { nodes: TopoNode[]; edges: TubeEdgeType[] }) => {
+    for (const n of ns) removeNode(n.id);
+    for (const e of es) if (ns.length === 0) removeEdge(e.id);
+    announce(t("announce.deleted"));
+  }, [t]);
+
+  const onDragOver = useCallback((e: DragEvent) => {
+    if (e.dataTransfer.types.includes(PALETTE_MIME)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    }
+  }, []);
+
+  const onDrop = useCallback((e: DragEvent) => {
+    const kind = e.dataTransfer.getData(PALETTE_MIME);
+    if (!isNodeKind(kind)) return;
+    e.preventDefault();
+    const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    addNode(kind, { x: p.x - 60, y: p.y - 30 });
+    announce(t("announce.added", { kind: t(`kind.${kind}`) }));
+  }, [flow, t]);
+
+  const ariaLabelConfig = useMemo(() => ({
+    "node.a11yDescription.default": t("flow.nodeHelp"),
+    "node.a11yDescription.keyboardDisabled": t("flow.nodeHelp"),
+    "node.a11yDescription.ariaLiveMessage": ({ x, y }: { direction: string; x: number; y: number }) => t("flow.moved", { x: Math.round(x), y: Math.round(y) }),
+    "edge.a11yDescription.default": t("flow.edgeHelp"),
+    "controls.ariaLabel": t("flow.controls"),
+    "controls.zoomIn.ariaLabel": t("flow.zoomIn"),
+    "controls.zoomOut.ariaLabel": t("flow.zoomOut"),
+    "controls.fitView.ariaLabel": t("flow.fitView"),
+    "controls.interactive.ariaLabel": t("flow.interactive"),
+    "minimap.ariaLabel": t("flow.minimap"),
+    "handle.ariaLabel": t("flow.handle"),
+  }), [t]);
+
+  return (
+    <div className="canvas" aria-label={t("topology.canvasLabel")} role="region">
+      <ReactFlow<TopoNode, TubeEdgeType>
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        onNodesChange={onNodesChange}
+        onNodeDragStop={onNodeDragStop}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
+        isValidConnection={isValidConnection}
+        onDelete={onDelete}
+        onPaneClick={() => select(null)}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        deleteKeyCode={["Delete", "Backspace"]}
+        multiSelectionKeyCode={null}
+        selectionKeyCode={null}
+        minZoom={0.2}
+        maxZoom={2}
+        fitView
+        fitViewOptions={FIT}
+        ariaLabelConfig={ariaLabelConfig}
+        proOptions={{ hideAttribution: false }}
+      >
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
+        <Controls showInteractive={false} fitViewOptions={FIT} />
+      </ReactFlow>
+      {scenario.topology.exchanges.length + scenario.topology.queues.length + scenario.clients.producers.length + scenario.clients.consumers.length === 0 && (
+        <div className="canvas-empty">
+          <h2>{t("topology.emptyTitle")}</h2>
+          <p>{t("topology.emptyBody")}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export { nodeKind };

@@ -118,6 +118,18 @@ export class ClassicQueue {
     return min;
   }
 
+  /** Ready messages in delivery order (highest priority level first), at most `limit`. */
+  list(limit: number): QueuedMessage[] {
+    const out: QueuedMessage[] = [];
+    for (let i = this.levels.length - 1; i >= 0 && out.length < limit; i--) {
+      for (const qm of this.levels[i]!) {
+        if (out.length >= limit) break;
+        out.push(qm);
+      }
+    }
+    return out;
+  }
+
   purge(): QueuedMessage[] {
     const all = this.levels.flatMap((l) => l.splice(0));
     this.count = 0;
