@@ -3,6 +3,23 @@
 All notable changes to this project are documented here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.1.0 (2026-12-13)
+
+More room and a better overview in the topology view:
+
+- The element palette and the details panel collapse to slim bars at the side and expand again;
+  the choice is remembered.
+- Event trace, metrics and problems open in a large window on top of the app, with the filter,
+  the whole kept trace and play/pause. On phones it fills the screen.
+- The default zoom is one step further out: that scale is now shown as 100 %. The zoom level appears
+  next to the controls whenever it differs from 100 %; a click resets it.
+- Overview map of the whole canvas with a frame around the visible part; drag or scroll in it to
+  navigate, and show or hide it with the button in the zoom controls.
+- The simulator version is shown as a badge next to the title.
+- All new actions are in the command palette as well.
+- Fixed: on phones the floating simulation bar was wider than the screen and cut off at both ends;
+  the zoom buttons had a bright native border and a clipped focus ring in dark mode.
+
 ## 1.0.2 (2026-12-11)
 
 - `sitemap.xml` is served as `application/xml` (nginx's `mime.types` had turned it into `text/xml`).
