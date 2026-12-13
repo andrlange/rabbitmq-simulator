@@ -15,7 +15,7 @@ import { ThroughputView } from "./views/ThroughputView";
 import { LearnView } from "./learn/LearnView";
 import { CommandPalette } from "./command/CommandPalette";
 import { ShortcutsDialog } from "./command/ShortcutsDialog";
-import { isTyping, openPalette, openShortcuts, useOverlays } from "./command/overlays";
+import { isTyping, openLog, openPalette, openShortcuts, useOverlays } from "./command/overlays";
 
 export function App() {
   const { t, i18n } = useTranslation();
@@ -27,6 +27,9 @@ export function App() {
     if (theme === "system") delete root.dataset["theme"];
     else root.dataset["theme"] = theme;
   }, [theme]);
+
+  // The large event log belongs to the topology view.
+  useEffect(() => { if (route !== "topology") openLog(false); }, [route]);
 
   useEffect(() => { void startSession(); startTrainingWatch(); }, []);
 

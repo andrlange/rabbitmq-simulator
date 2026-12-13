@@ -4,7 +4,9 @@ import { useTranslation } from "react-i18next";
 import { isTyping } from "../command/overlays";
 import { TrainingPanel } from "../training/TrainingPanel";
 import { usePrefs } from "../prefs";
+import { IconChevron } from "../Icons";
 import { useSim } from "../simStore";
+import { useMedia } from "../useMedia";
 import { BottomPanel } from "./BottomPanel";
 import { Canvas } from "./Canvas";
 import { CatalogDialog } from "./CatalogDialog";
@@ -15,18 +17,6 @@ import { ListView } from "./ListView";
 import { Palette } from "./Palette";
 import { SimControls } from "./SimControls";
 import { openCatalog, setNotice, useSession } from "./session";
-
-function useMedia(query: string): boolean {
-  const [match, setMatch] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const m = matchMedia(query);
-    const on = (): void => setMatch(m.matches);
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, [query]);
-  return match;
-}
-
 
 function Notice() {
   const { t } = useTranslation();
@@ -46,6 +36,33 @@ function Notice() {
   );
 }
 
+/** What remains of a collapsed side panel: a slim bar with its name that brings it back. */
+function PanelStrip({ side, id, name, label, onExpand }: { side: "left" | "right"; id: string; name: string; label: string; onExpand: () => void }) {
+  return (
+    <aside className={`strip ${side}`} aria-label={name}>
+      <button type="button" id={id} aria-expanded="false" title={label} onClick={onExpand}>
+        <IconChevron to={side === "left" ? "right" : "left"} />
+        <span>{name}</span>
+      </button>
+    </aside>
+  );
+}
+
+/** Collapsing swaps the toggle button for its counterpart with the same id: keep the focus on it. */
+function keepFocus(id: string): void {
+  requestAnimationFrame(() => document.getElementById(id)?.focus());
+}
+
+function togglePalette(open: boolean): void {
+  usePrefs.getState().setPaletteOpen(open);
+  keepFocus("palette-toggle");
+}
+
+function toggleInspector(open: boolean): void {
+  usePrefs.getState().setInspectorOpen(open);
+  keepFocus("inspector-toggle");
+}
+
 function TopologyWorkspace() {
   const { t } = useTranslation();
   const mode = usePrefs((s) => s.topologyMode);
@@ -55,6 +72,8 @@ function TopologyWorkspace() {
   const canRedo = useEditor((s) => s.future.length > 0);
   const selection = useEditor((s) => s.selection);
   const narrow = useMedia("(max-width: 1099px)");
+  const paletteOpen = usePrefs((s) => s.paletteOpen);
+  const inspectorOpen = usePrefs((s) => s.inspectorOpen);
   // Narrow layouts: the inspector drawer opens for a new selection and can be dismissed.
   const [manual, setManual] = useState(false);
   const [dismissed, setDismissed] = useState<typeof selection>(null);
@@ -72,9 +91,9 @@ function TopologyWorkspace() {
     return () => removeEventListener("keydown", onKey);
   }, []);
 
-  const showInspector = !narrow || drawer;
+  const showInspector = narrow ? drawer : inspectorOpen;
   return (
-    <div className={`topo${narrow ? " narrow" : ""}${showInspector && narrow ? " drawer-open" : ""}${mode === "list" ? " mode-list" : ""}`}>
+    <div className={`topo${narrow ? " narrow" : ""}${showInspector && narrow ? " drawer-open" : ""}${mode === "list" ? " mode-list" : ""}${paletteOpen ? "" : " pal-closed"}${inspectorOpen ? "" : " insp-closed"}`}>
       <div className="stagebar">
         <button type="button" className="ctl primary" onClick={() => openCatalog()}>{t("catalog.open")}</button>
         <FileMenu />
@@ -109,13 +128,18 @@ function TopologyWorkspace() {
         <span className="spacer" />
         <SimControls />
       </div>
-      {!narrow && mode === "canvas" && <aside className="palette" aria-label={t("palette.title")}><Palette /></aside>}
+      {!narrow && mode === "canvas" && (paletteOpen
+        ? <aside className="palette" aria-label={t("palette.title")}><Palette onCollapse={() => togglePalette(false)} /></aside>
+        : <PanelStrip side="left" id="palette-toggle" name={t("palette.title")} label={t("palette.expand")} onExpand={() => togglePalette(true)} />)}
       <div className="stage">
         <Notice />
         <TrainingPanel />
         {mode === "canvas" ? <Canvas /> : <ListView />}
       </div>
-      {showInspector && <Inspector onClose={narrow ? closeDrawer : undefined} />}
+      {showInspector && <Inspector onClose={narrow ? closeDrawer : undefined} onCollapse={narrow ? undefined : () => toggleInspector(false)} />}
+      {!narrow && !inspectorOpen && (
+        <PanelStrip side="right" id="inspector-toggle" name={t("insp.title")} label={t("insp.expand")} onExpand={() => toggleInspector(true)} />
+      )}
       <BottomPanel />
       <CatalogDialog />
     </div>

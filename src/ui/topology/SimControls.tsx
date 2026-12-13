@@ -32,10 +32,23 @@ function TimeSlider({ time, horizon }: { time: number; horizon: number }) {
   );
 }
 
+/** Play and pause; also used on its own in the large event log. */
+export function PlayButton() {
+  const { t } = useTranslation();
+  const running = useSim((s) => s.snap?.running ?? false);
+  return (
+    <button
+      type="button" className={`ctl icon${running ? "" : " primary"}`} aria-label={running ? t("sim.pause") : t("sim.play")} title={running ? t("sim.pause") : t("sim.play")}
+      onClick={() => { simSend({ type: running ? "pause" : "play" }); announce(running ? t("sim.paused") : t("sim.running")); }}
+    >
+      {running ? <Icon d="M4 3h3v10H4zM9 3h3v10H9z" /> : <Icon d="M4 2.5v11l9-5.5z" />}
+    </button>
+  );
+}
+
 export function SimControls() {
   const { t } = useTranslation();
   const f = useFormat();
-  const running = useSim((s) => s.snap?.running ?? false);
   const speed = useSim((s) => s.snap?.speed ?? 1);
   const time = useSim((s) => s.snap?.time ?? 0);
   const overloaded = useSim((s) => s.snap?.overloaded ?? false);
@@ -44,12 +57,7 @@ export function SimControls() {
 
   return (
     <div className="simbar" role="group" aria-label={t("sim.label")}>
-      <button
-        type="button" className={`ctl icon${running ? "" : " primary"}`} aria-label={running ? t("sim.pause") : t("sim.play")} title={running ? t("sim.pause") : t("sim.play")}
-        onClick={() => { simSend({ type: running ? "pause" : "play" }); announce(running ? t("sim.paused") : t("sim.running")); }}
-      >
-        {running ? <Icon d="M4 3h3v10H4zM9 3h3v10H9z" /> : <Icon d="M4 2.5v11l9-5.5z" />}
-      </button>
+      <PlayButton />
       <button type="button" className="ctl icon" aria-label={t("sim.step")} title={t("sim.step")} onClick={() => simSend({ type: "step" })}>
         <Icon d="M3 2.5v11l7-5.5zM11 3h2v10h-2z" />
       </button>

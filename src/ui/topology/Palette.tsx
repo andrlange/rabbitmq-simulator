@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { isAvailable } from "../../engine/features";
 import type { NodeKind, QueueType } from "../../engine/scenario";
 import { announce } from "../announce";
+import { IconChevron } from "../Icons";
 import { InfoTip } from "../InfoTip";
 import { addNode, useEditor } from "./editor";
 import { gateReason } from "./gate";
@@ -65,8 +66,11 @@ function KindIcon({ item }: { item: PaletteItem }) {
   return <svg {...common}><rect x="3" y="4" width="22" height="14" rx="2" />{item.kind === "producer" ? <path d="M9 11h9M15 8l3 3-3 3" /> : <path d="M19 11h-9M13 8l-3 3 3 3" />}</svg>;
 }
 
-/** Adds nodes: drag onto the canvas, or activate to place at the view centre (keyboard path). */
-export function Palette({ onAdded }: { onAdded?: () => void }) {
+/**
+ * Adds nodes: drag onto the canvas, or activate to place at the view centre (keyboard path).
+ * With `onCollapse` (docked at the side) the heading gets a collapse button.
+ */
+export function Palette({ onAdded, onCollapse }: { onAdded?: () => void; onCollapse?: () => void }) {
   const { t } = useTranslation();
   const flow = useReactFlow();
   const version = useEditor((s) => s.scenario.rabbitmqVersion);
@@ -83,7 +87,14 @@ export function Palette({ onAdded }: { onAdded?: () => void }) {
 
   return (
     <div className="palette-list">
-      <h2>{t("palette.title")}</h2>
+      {onCollapse ? (
+        <div className="palette-head">
+          <h2>{t("palette.title")}</h2>
+          <button type="button" id="palette-toggle" className="ctl icon small" aria-expanded="true" onClick={onCollapse} aria-label={t("palette.collapse")} title={t("palette.collapse")}>
+            <IconChevron to="left" />
+          </button>
+        </div>
+      ) : <h2>{t("palette.title")}</h2>}
       {PALETTE_ITEMS.map((item) => {
         const gate = PALETTE_GATES[item.key];
         const reason = gate !== undefined && !isAvailable(gate, version) ? gateReason(t, gate, version) : null;
