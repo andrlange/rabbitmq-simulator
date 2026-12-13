@@ -16,18 +16,28 @@ import { useTranslation } from "react-i18next";
 import { LAYOUT } from "../../engine/layout";
 import { type NodeKind, type Point, type Scenario, nodeKind, siteOf } from "../../engine/scenario";
 import { announce } from "../announce";
+import { usePrefs } from "../prefs";
 import { useSim } from "../simStore";
+import { PHONE, useMedia } from "../useMedia";
 import { prefersReducedMotion } from "./animator";
 import { addNode, align, canConnect, connect, mark, removeEdge, removeNodes, select, update, useEditor } from "./editor";
 import { buildEdges } from "./graph";
 import { type TopoNode, nodeTypes } from "./nodes";
+import { OverviewMap, ZoomBadge } from "./Overview";
 import { PALETTE_MIME, paletteItem } from "./Palette";
 import { TubeEdge, type TubeEdgeType } from "./TubeEdge";
+import { BASE_ZOOM, MAX_ZOOM, MIN_ZOOM } from "./zoom";
 
-/** Fit options; padding is in pixels in React Flow 13. The bottom leaves room for retry loops below the nodes. */
 /** Ctrl or ⌘ adds to the selection; Shift-drag draws a selection box. */
 const MULTI_KEYS = ["Meta", "Control"];
-const FIT = { padding: { top: 24, left: 24, right: 48, bottom: 72 }, maxZoom: 1.1 } as const;
+/**
+ * Fit options; padding is in pixels in React Flow 13. The bottom leaves room for retry loops
+ * below the nodes. The overview map gets its own space: at the top on phones, else at the bottom.
+ */
+function fitOptions(mapOpen: boolean, phone: boolean) {
+  return { padding: { top: mapOpen && phone ? 112 : 24, left: 24, right: 48, bottom: mapOpen && !phone ? 140 : 72 }, maxZoom: BASE_ZOOM };
+}
+const currentFit = () => fitOptions(usePrefs.getState().minimapOpen, matchMedia(PHONE).matches);
 
 const edgeTypes = { tube: TubeEdge };
 
@@ -88,12 +98,16 @@ export function Canvas() {
   const selection = useEditor((s) => s.selection);
   const marked = useEditor((s) => s.marked);
   const hits = useSim((s) => s.snap?.bindings);
+  const mapOpen = usePrefs((s) => s.minimapOpen);
+  const setMapOpen = usePrefs((s) => s.setMinimapOpen);
+  const phone = useMedia(PHONE);
+  const fit = useMemo(() => fitOptions(mapOpen, phone), [mapOpen, phone]);
   const [drag, setDrag] = useState<Record<string, Point>>({});
 
   // Fit the view whenever a different scenario is loaded.
   useEffect(() => useEditor.subscribe((st, prev) => {
     // Wait until React Flow has taken over the new positions before fitting.
-    if (st.loads !== prev.loads) setTimeout(() => void flow.fitView({ ...FIT, duration: prefersReducedMotion() ? 0 : 200 }), 50);
+    if (st.loads !== prev.loads) setTimeout(() => void flow.fitView({ ...currentFit(), duration: prefersReducedMotion() ? 0 : 200 }), 50);
     // Align: 100 % zoom; centred when the graph fits, otherwise anchored at the top left.
     if (st.aligns !== prev.aligns) {
       setTimeout(() => {
@@ -101,10 +115,11 @@ export function Canvas() {
         const b = flow.getNodesBounds(flow.getNodes());
         const w = el?.clientWidth ?? 0;
         const h = el?.clientHeight ?? 0;
-        const pad = FIT.padding;
-        const x = b.width + pad.left + pad.right <= w ? (w - b.width) / 2 - b.x : pad.left - b.x;
-        const y = b.height + pad.top + pad.bottom <= h ? (h - b.height) / 2 - b.y : pad.top - b.y;
-        void flow.setViewport({ x, y, zoom: 1 }, { duration: prefersReducedMotion() ? 0 : 200 });
+        const pad = currentFit().padding;
+        const z = BASE_ZOOM;
+        const x = b.width * z + pad.left + pad.right <= w ? (w - b.width * z) / 2 - b.x * z : pad.left - b.x * z;
+        const y = b.height * z + pad.top + pad.bottom <= h ? pad.top + (h - pad.top - pad.bottom - b.height * z) / 2 - b.y * z : pad.top - b.y * z;
+        void flow.setViewport({ x, y, zoom: z }, { duration: prefersReducedMotion() ? 0 : 200 });
       }, 50);
     }
   }), [flow]);
@@ -237,22 +252,30 @@ export function Canvas() {
         deleteKeyCode={["Delete", "Backspace"]}
         multiSelectionKeyCode={MULTI_KEYS}
         selectionKeyCode="Shift"
-        minZoom={0.2}
-        maxZoom={2}
+        minZoom={MIN_ZOOM}
+        maxZoom={MAX_ZOOM}
         fitView
-        fitViewOptions={FIT}
+        fitViewOptions={fit}
         ariaLabelConfig={ariaLabelConfig}
         proOptions={{ hideAttribution: false }}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
         <SiteFrames />
-        <Controls showInteractive={false} fitViewOptions={FIT}>
+        <Controls showInteractive={false} fitViewOptions={fit}>
           <ControlButton onClick={align} title={t("canvas.alignHint")} aria-label={t("canvas.align")} className="ctl-align">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M2 3h4v3H2zM10 3h4v3h-4zM2 10h4v3H2zM10 10h4v3h-4zM6 4.5h4M6 11.5h4" fill="none" stroke="currentColor" strokeWidth="1.3" />
             </svg>
           </ControlButton>
+          <ControlButton onClick={() => setMapOpen(!mapOpen)} aria-pressed={mapOpen} className="ctl-map"
+            title={mapOpen ? t("flow.minimapHide") : t("flow.minimapShow")} aria-label={t("flow.minimap")}>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M1.5 3h13v10h-13zM7.5 7.5h5v3.5h-5z" fill="none" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+          </ControlButton>
         </Controls>
+        <ZoomBadge />
+        {mapOpen && <OverviewMap />}
       </ReactFlow>
       {scenario.topology.exchanges.length + scenario.topology.queues.length + scenario.clients.producers.length + scenario.clients.consumers.length === 0 && (
         <div className="canvas-empty">

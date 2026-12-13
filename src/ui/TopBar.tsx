@@ -32,6 +32,10 @@ export function TopBar() {
       <div className="brand">
         <Logo />
         <span className="hide-sm">RabbitMQ Simulator</span>
+        <span className="badge app-version" title={t("app.version", { version: RMQSIM_VERSION })}>
+          <span aria-hidden="true">v{RMQSIM_VERSION}</span>
+          <span className="sr-only">{t("app.version", { version: RMQSIM_VERSION })}</span>
+        </span>
       </div>
       <span className="spacer" />
       <label className="sr-only" htmlFor="version">{t("version.label")}</label>

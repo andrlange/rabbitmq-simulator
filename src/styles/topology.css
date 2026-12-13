@@ -6,7 +6,17 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas: "bar bar bar" "pal stage insp" "pal bottom insp";
 }
+.topo.pal-closed { --pal-w: 2.25rem; }
+.topo.insp-closed { --insp-w: 2.25rem; }
 .topo.mode-list { grid-template-columns: 0 minmax(0, 1fr) var(--insp-w); }
+/* A collapsed side panel: the whole bar is the button that brings it back. */
+.strip { background: var(--surface); min-height: 0; }
+.strip.left { grid-area: pal; border-right: 1px solid var(--line); }
+.strip.right { grid-area: insp; border-left: 1px solid var(--line); }
+.strip button { display: flex; flex-direction: column; align-items: center; gap: 0.75rem; width: 100%; height: 100%; padding: 0.875rem 0; border: 0; background: none; color: var(--ink-2); cursor: pointer; overflow: hidden; }
+.strip button:hover { background: var(--bg); color: var(--ink); }
+.strip button:focus-visible { outline-offset: -2px; }
+.strip span { writing-mode: vertical-rl; font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
 .stagebar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); background: var(--surface); }
 .scn-name { font-weight: 600; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 0.5rem; border-left: 1px solid var(--line); }
 .ctl.primary { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); font-weight: 600; }
@@ -28,6 +38,8 @@
 
 .palette { grid-area: pal; border-right: 1px solid var(--line); background: var(--surface); overflow: auto; padding: 0.75rem; }
 .mode-list .palette { display: none; }
+.palette-head { display: flex; align-items: flex-start; gap: 0.5rem; margin-bottom: 0.5rem; }
+.palette-list .palette-head h2 { flex: 1; min-width: 0; margin: 0; padding-top: 0.3rem; }
 .palette-list h2 { font-size: 0.875rem; font-weight: 600; color: var(--ink-2); margin: 0 0 0.5rem; }
 .pitem { display: flex; align-items: center; gap: 0.625rem; width: 100%; padding: 0.5rem; margin-bottom: 0.25rem; border: 1px solid transparent; border-radius: var(--r-ctl); background: none; cursor: grab; text-align: left; min-height: 2.75rem; }
 .pitem:hover { border-color: var(--line-strong); background: var(--raised); }
@@ -48,9 +60,26 @@
 .canvas-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; color: var(--ink-2); padding: 2rem; }
 .canvas-empty h2 { color: var(--ink); font-size: 1.125rem; margin-bottom: 0.375rem; }
 .react-flow__controls { box-shadow: none; border: 1px solid var(--line-strong); border-radius: var(--r-ctl); overflow: hidden; }
-.react-flow__controls-button { background: var(--raised); color: var(--ink); border-bottom: 1px solid var(--line); width: 2rem; height: 2rem; }
+.react-flow__controls-button { background: var(--raised); color: var(--ink); border: 0; border-bottom: 1px solid var(--line); width: 2rem; height: 2rem; }
+.react-flow__controls-button:last-child { border-bottom: 0; }
+.react-flow__controls-button:focus-visible { outline-offset: -2px; }
 .react-flow__controls-button:hover { background: var(--bg); }
 .react-flow__controls-button svg { fill: currentColor; }
+/* Zoom level next to the controls, only while it is not 100 %. */
+.react-flow__panel.zoom-panel { left: 2.75rem; }
+.zoom-badge { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+/* Overview map: the frame marks the visible part of the canvas. */
+.canvas .react-flow {
+  --xy-minimap-background-color: var(--surface); --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg) 70%, transparent);
+  --xy-minimap-mask-stroke-color: var(--primary);
+}
+.react-flow__minimap.overview { border: 1px solid var(--line-strong); border-radius: var(--r-ctl); overflow: hidden; cursor: grab; }
+.react-flow__minimap.overview:active { cursor: grabbing; }
+.map-node { fill: var(--raised); stroke: var(--line-strong); stroke-width: 6; }
+.map-node.queue { stroke: var(--classic); }
+.map-node.sel { stroke: var(--primary); fill: var(--primary-soft); }
+.react-flow__controls-button.ctl-map svg { fill: none; max-width: 14px; max-height: 14px; }
+.react-flow__controls-button[aria-pressed="true"] { background: var(--primary-soft); }
 .react-flow__attribution { background: transparent; font-size: 0.6875rem; }
 .react-flow__attribution a { color: var(--ink-2); }
 .react-flow__node:focus-visible { outline: none; }
@@ -174,6 +203,17 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
 .tabs [role="tab"] { border: 0; background: none; padding: 0.45rem 0.6rem; cursor: pointer; color: var(--ink-2); border-bottom: 2px solid transparent; }
 .tabs [role="tab"][aria-selected="true"] { color: var(--ink); border-bottom-color: var(--primary); font-weight: 600; }
 .bottom-body { min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.tabs .ctl { flex: none; }
+/* Large window for trace, metrics and problems; fills the screen on phones. */
+.dialog.log { width: min(84rem, calc(100vw - 4rem)); height: calc(100dvh - 4rem); max-height: none; padding: 0; overflow: hidden; }
+.dialog.log[open] { gap: 0; }
+.dialog.log > .tabs { padding: 0.5rem 0.75rem 0; gap: 0.5rem; }
+.dialog.log > .tabs .ctl { margin-bottom: 0.5rem; }
+.dialog.log > .bottom-body { flex: 1 1 0; min-height: 0; }
+.dialog.log .trace-tools { padding: 0.75rem; border-bottom: 1px solid var(--line); }
+.dialog.log .trace-tools .inp { width: min(28rem, 100%); min-height: 2.25rem; }
+.dialog.log .trace { font-size: 0.9375rem; }
+.dialog.log .trace td { padding-block: 0.3rem; }
 .trace-wrap { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .trace-tools { display: flex; align-items: center; gap: 0.75rem; padding: 0.375rem 0.75rem; }
 .trace { overflow: auto; font-size: 0.8125rem; flex: 1; min-height: 0; }
@@ -249,6 +289,14 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
   .topo:has(.bpanel.closed) .simbar { bottom: 4rem; }
   .stagebar .spacer { display: none; }
   .react-flow__panel.react-flow__controls { top: 0; bottom: auto; }
+  /* "Align" is in the toolbar already; the shorter stack covers less of the canvas. */
+  .react-flow__controls-button.ctl-align { display: none; }
+  .dialog.log { width: 100vw; max-width: none; height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  .dialog.log .trace td { padding-inline: 0.5rem; }
+  .dialog.log .tabs [role="tab"] { min-height: 2.75rem; padding-inline: 0.3rem; font-size: 0.875rem; }
+  .dialog.log > .tabs { padding-inline: 0.5rem; gap: 0.375rem; }
+  .dialog.log .trace-tools .muted { white-space: nowrap; }
+  .dialog.log .trace-tools .inp { flex: 1; min-width: 0; min-height: 2.75rem; }
   .inspector { contain: none; top: auto; left: 0; width: auto; bottom: 3.75rem; max-height: 62dvh; border-left: 0; border-top: 1px solid var(--line-strong); box-shadow: none; }
   .ctl, .seg button { min-height: 2.75rem; }
   .ctl.icon { width: 2.75rem; }
@@ -366,7 +414,14 @@ pre.headers { margin: 0; padding: 0.5rem; background: var(--raised); border: 1px
 .t-jump { all: unset; cursor: pointer; font-variant-numeric: tabular-nums; border-radius: 3px; }
 .t-jump:hover { text-decoration: underline; }
 .t-jump:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-@media (max-width: 719px) { .time-slider { width: 5rem; } }
+@media (max-width: 720px) {
+  /* The floating bar never grows wider than the screen: the slider gives way. */
+  .simbar { max-width: calc(100vw - 1rem); gap: 0.25rem; }
+  .simbar .ctl { flex: none; }
+  .simbar select.ctl { padding: 0 1.5rem 0 0.5rem; background-position: right 0.5rem center; }
+  .simbar .clock { flex: none; min-width: 4rem; }
+  .time-slider { width: 5rem; flex: 0 1 5rem; min-width: 1.5rem; }
+}
 
 /* Training task above the canvas */
 .train { border-bottom: 1px solid var(--line); background: var(--surface); padding: 0.625rem 0.875rem; display: flex; flex-direction: column; gap: 0.375rem; max-height: 40%; overflow: auto; }

@@ -31,6 +31,7 @@ import {
 } from "../../engine/scenario";
 import { type MessageView, type StreamView, formatHeaderValue } from "../../engine/simulation";
 import { ClientConnection, QueuePlacement, SiteField } from "../cluster/Placement";
+import { IconChevron } from "../Icons";
 import { InfoTip } from "../InfoTip";
 import { simSend, useSim } from "../simStore";
 import { addLink, align, canConnect, connect, linkKindsFor, removeEdge, removeNode, removeNodes, renameQueue, selectedNodes, select, update, useEditor } from "./editor";
@@ -1228,7 +1229,8 @@ function BrokerSettings({ s }: { s: Scenario }) {
 
 // --------------------------------------------------------------------- shell
 
-export function Inspector({ onClose }: { onClose?: () => void }) {
+/** `onClose`: shown as a drawer (narrow layouts). `onCollapse`: docked at the side. */
+export function Inspector({ onClose, onCollapse }: { onClose?: () => void; onCollapse?: () => void }) {
   const { t } = useTranslation();
   const s = useEditor((st) => st.scenario);
   const sel = useEditor((st) => st.selection);
@@ -1263,6 +1265,11 @@ export function Inspector({ onClose }: { onClose?: () => void }) {
         <h2 id="insp-title">{title}</h2>
         {info !== null && <InfoTip topic={info[0]} title={info[1]} />}
         {onClose && <button type="button" className="ctl icon small" onClick={onClose} aria-label={t("insp.close")}>×</button>}
+        {onCollapse && (
+          <button type="button" id="inspector-toggle" className="ctl icon small" aria-expanded="true" onClick={onCollapse} aria-label={t("insp.collapse")} title={t("insp.collapse")}>
+            <IconChevron to="right" />
+          </button>
+        )}
       </div>
       <div className="insp-body">
         {marked.length > 0 && (

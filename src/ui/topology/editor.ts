@@ -40,7 +40,7 @@ interface EditorState {
   origin: string | null;
   /** Counts scenario loads and re-layouts (the canvas fits the view on change). */
   loads: number;
-  /** Counts "align" actions (the canvas resets to 100 % zoom on change). */
+  /** Counts "align" actions (the canvas returns to 100 %, see zoom.ts). */
   aligns: number;
   /** Further selected nodes (multi-select); the inspector shows `selection`. */
   marked: string[];

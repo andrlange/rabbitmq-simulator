@@ -128,6 +128,8 @@ export interface Formatters {
   ms: (ms: number) => string;
   rate: (perSecond: number) => string;
   bytes: (n: number) => string;
+  /** Whole percent: 100 becomes "100 %" in the language's notation. */
+  percent: (n: number) => string;
 }
 
 export function useFormat(): Formatters {
@@ -139,12 +141,14 @@ export function useFormat(): Formatters {
     const msF = new Intl.NumberFormat(lang, { style: "unit", unit: "millisecond", maximumFractionDigits: 0 });
     const rateF = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
     const byteF = new Intl.NumberFormat(lang, { style: "unit", unit: "byte", notation: "compact", unitDisplay: "narrow" });
+    const pctF = new Intl.NumberFormat(lang, { style: "percent", maximumFractionDigits: 0 });
     return {
       num: (n) => int.format(n),
       time: (ms) => sec.format(ms / 1000),
       ms: (ms) => (ms >= 10000 ? sec.format(ms / 1000) : msF.format(ms)),
       rate: (r) => rateF.format(r),
       bytes: (n) => byteF.format(n),
+      percent: (n) => pctF.format(n / 100),
     };
   }, [lang]);
 }

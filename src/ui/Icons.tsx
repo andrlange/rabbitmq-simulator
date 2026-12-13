@@ -78,3 +78,14 @@ export function Logo() {
     </svg>
   );
 }
+
+/** Small chevron for collapse and expand buttons. */
+export function IconChevron({ to }: { to: "left" | "right" | "up" | "down" }) {
+  const d = { left: "M9 3L5 7l4 4", right: "M5 3l4 4-4 4", up: "M3 9l4-4 4 4", down: "M3 5l4 4 4-4" }[to];
+  return <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d={d} fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>;
+}
+
+/** Arrows to two corners: open in a large window. */
+export function IconEnlarge() {
+  return <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M8.5 2H12v3.5M12 2L8 6M5.5 12H2V8.5M2 12l4-4" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>;
+}

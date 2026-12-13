@@ -259,6 +259,8 @@ Milestones are the order of implementation. Every item is version-gated where ap
   New chapters: write EN first, then translate; technical terms stay English.
 - [x] Training mode: tasks with goal conditions, checked automatically (`src/data/training.ts`, every task
   has a tested solution; completion is part of the learning progress).
+- [x] Collapsible palette and inspector, large event log window (full screen on phones), overview map,
+  zoom badge (100 % = `BASE_ZOOM` in `src/ui/topology/zoom.ts`), app version badge.
 - [x] Undo/redo, multi-select, auto layout, command palette (Ctrl/⌘+K), shortcut overview (`?`).
 - [x] Time travel: jump to an event or a time, replay with the same seed (the host journals user actions
   and replays them; a new action after jumping back drops the recorded future).

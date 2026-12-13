@@ -19,7 +19,7 @@ import { gateReason } from "../topology/gate";
 import { PALETTE_GATES, PALETTE_ITEMS } from "../topology/Palette";
 import { loadDemo, openCatalog, openScenario } from "../topology/session";
 import { ROUTES } from "../useHashRoute";
-import { modKey, openPalette, openShortcuts, useOverlays } from "./overlays";
+import { modKey, openLog, openPalette, openShortcuts, useOverlays } from "./overlays";
 
 interface Command {
   id: string;
@@ -55,6 +55,9 @@ function useCommands(): Command[] {
   const language = usePrefs((s) => s.language);
   const version = usePrefs((s) => s.version);
   const theme = usePrefs((s) => s.theme);
+  const paletteOpen = usePrefs((s) => s.paletteOpen);
+  const inspectorOpen = usePrefs((s) => s.inspectorOpen);
+  const minimapOpen = usePrefs((s) => s.minimapOpen);
   const running = useSim((s) => s.snap?.running ?? false);
   const canUndo = useEditor((s) => s.past.length > 0);
   const canRedo = useEditor((s) => s.future.length > 0);
@@ -107,6 +110,10 @@ function useCommands(): Command[] {
     cmds.push(
       { id: "view.canvas", group: view, label: t("cmd.showCanvas"), run: () => { usePrefs.getState().setTopologyMode("canvas"); go("topology"); } },
       { id: "view.list", group: view, label: t("cmd.showList"), run: () => { usePrefs.getState().setTopologyMode("list"); go("topology"); } },
+      { id: "view.log", group: view, label: t("cmd.openLog"), keywords: "trace metrics problems popup", run: () => { go("topology"); openLog(); } },
+      { id: "view.palette", group: view, label: paletteOpen ? t("palette.collapse") : t("palette.expand"), run: () => { usePrefs.getState().setPaletteOpen(!paletteOpen); go("topology"); } },
+      { id: "view.inspector", group: view, label: inspectorOpen ? t("insp.collapse") : t("insp.expand"), run: () => { usePrefs.getState().setInspectorOpen(!inspectorOpen); go("topology"); } },
+      { id: "view.minimap", group: view, label: minimapOpen ? t("flow.minimapHide") : t("flow.minimapShow"), run: () => { usePrefs.getState().setMinimapOpen(!minimapOpen); go("topology"); } },
       { id: "view.theme", group: view, label: t("cmd.theme", { theme: t(`theme.${THEMES[theme]}`) }), run: () => usePrefs.getState().setTheme(THEMES[theme]) },
       { id: "view.shortcuts", group: view, label: t("shortcuts.title"), shortcut: "?", run: () => openShortcuts() },
     );
@@ -126,7 +133,7 @@ function useCommands(): Command[] {
       cmds.push({ id: `train.${task.id}`, group: training, label: t("train.task", { title: catalogText(task.title, language) }), keywords: "exercise task training", disabled: gate, run: () => startTask(task.id) });
     }
     return cmds;
-  }, [t, language, version, theme, running, canUndo, canRedo, hasSelection, mod]);
+  }, [t, language, version, theme, running, canUndo, canRedo, hasSelection, mod, paletteOpen, inspectorOpen, minimapOpen]);
 }
 
 function run(c: Command): void {
