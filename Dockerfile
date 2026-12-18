@@ -7,7 +7,7 @@
 # Alternative: Docker Hardened Images (dhi.io/node, dhi.io/nginx) after `docker login dhi.io`;
 # pass them via --build-arg NODE_IMAGE=... --build-arg RUNTIME_IMAGE=...
 
-ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:6343a57e738df25e8cba517b3683c9c1371e0d35e0df029b1570f0c5690b125b
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:44307faa00bb0890a17b55d353330959168808adeec22794117ad61c4e931614
 ARG RUNTIME_IMAGE=cgr.dev/chainguard/nginx:latest@sha256:faf8c04a996ab78cbdb2a94afbf5ab8c7c3eeaba04a250bf6cd32ddcc4576af5
 
 # ---- npm cache ------------------------------------------------------------------
