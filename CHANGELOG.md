@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Build: Node.js 26.15.1 in the container build stage and in CI (CVE-2026-143945, `JSON.parse`
+  use-after-free in V8). The runtime image contains no Node.js and is not affected.
+
 ## 1.1.0 (2026-12-13)
 
 More room and a better overview in the topology view:
