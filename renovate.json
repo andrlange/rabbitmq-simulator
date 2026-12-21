@@ -31,10 +31,26 @@
       "groupName": "container base images"
     },
     {
+      "description": "Chainguard images: no cooldown. cgr.dev reports no release timestamp, so the 3-day wait would hold every digest update (and its CVE fixes) forever",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["cgr.dev/chainguard/**"],
+      "minimumReleaseAge": null
+    },
+    {
       "description": "GitHub Actions: pinned by commit SHA",
       "matchManagers": ["github-actions"],
       "pinDigests": true,
       "groupName": "github actions"
+    },
+    {
+      "description": "Trivy version input of trivy-action: a plain version, it cannot carry a digest",
+      "matchPackageNames": ["aquasecurity/trivy"],
+      "pinDigests": false
+    },
+    {
+      "description": "engines is the supported Node.js range, not a pin (.nvmrc pins the version)",
+      "matchDepTypes": ["engines"],
+      "enabled": false
     }
   ]
 }
