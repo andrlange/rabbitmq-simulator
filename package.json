@@ -6,7 +6,7 @@
   "description": "Browser-only RabbitMQ simulator for planning, testing and training (queues, streams, clusters).",
   "license": "Apache-2.0",
   "engines": {
-    "node": ">=24.14.0"
+    "node": "v26.15.1"
   },
   "scripts": {
     "dev": "vite",
