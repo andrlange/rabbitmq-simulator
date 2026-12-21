@@ -3,8 +3,10 @@
 All notable changes to this project are documented here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.1.1 (2026-12-21)
 
+- Security: the container image uses a current nginx base image with glibc 2.44-r34 (CVE-2026-136270,
+  CVE-2026-146838). The app itself is unchanged.
 - Build: Node.js 26.15.1 in the container build stage and in CI (CVE-2026-143945, `JSON.parse`
   use-after-free in V8). The runtime image contains no Node.js and is not affected.
 

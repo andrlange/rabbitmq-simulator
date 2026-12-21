@@ -8,7 +8,7 @@
 # pass them via --build-arg NODE_IMAGE=... --build-arg RUNTIME_IMAGE=...
 
 ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:44307faa00bb0890a17b55d353330959168808adeec22794117ad61c4e931614
-ARG RUNTIME_IMAGE=cgr.dev/chainguard/nginx:latest@sha256:faf8c04a996ab78cbdb2a94afbf5ab8c7c3eeaba04a250bf6cd32ddcc4576af5
+ARG RUNTIME_IMAGE=cgr.dev/chainguard/nginx:latest@sha256:d3a7b97eb956c84b4818456e886afa019629f66b0dee9265ce5fd78c8fbec714
 
 # ---- npm cache ------------------------------------------------------------------
 # Empty by default: npm ci downloads from the registry. For an air-gapped build, pass a
