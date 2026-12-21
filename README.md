@@ -14,9 +14,19 @@ There is no backend. You can open it as a single HTML file or run it as a contai
 > It contains no RabbitMQ source code and is not endorsed or sponsored by Broadcom Inc.
 > See [Trademarks](#trademarks).
 
+## What's new
+
+- **1.1.1** (2026-12-21): security update of the container image (glibc fixes in the nginx base image).
+- **1.1.0** (2026-12-13): collapsible panels, a large event log window, an overview map and a zoom
+  level display in the topology view.
+- **1.0.0** (2026-12-11): first release with the whole planned scope; 1.0.1 and 1.0.2 improved hosting
+  and search engine metadata.
+
+All changes are in the [changelog](CHANGELOG.md).
+
 ## Features
 
-Version 1.0 covers the whole planned scope (see [CHANGELOG.md](CHANGELOG.md)):
+Version 1.0 covers the whole planned scope:
 
 - **Topology editor**: build producer → exchange → queue → consumer chains on a canvas
   (drag and drop, or keyboard) or in an equivalent list view, where bindings and every

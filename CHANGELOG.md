@@ -1,50 +1,75 @@
 # Changelog
 
-All notable changes to this project are documented here. Versions follow
-[Semantic Versioning](https://semver.org/).
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Every release is also a container image with the
+same tag on [Docker Hub](https://hub.docker.com/r/andrlange/rabbitmq-simulator/tags).
 
-## 1.1.1 (2026-12-21)
+## [Unreleased]
 
-- Security: the container image uses a current nginx base image with glibc 2.44-r34 (CVE-2026-136270,
-  CVE-2026-146838). The app itself is unchanged.
-- Build: Node.js 26.15.1 in the container build stage and in CI (CVE-2026-143945, `JSON.parse`
-  use-after-free in V8). The runtime image contains no Node.js and is not affected.
+## [1.1.1] - 2026-12-21
 
-## 1.1.0 (2026-12-13)
+Security release for the container image. The app itself is unchanged.
 
-More room and a better overview in the topology view:
+### Security
+
+- The container image uses a current nginx base image with glibc 2.44-r34 (CVE-2026-136270,
+  CVE-2026-146838).
+- Node.js 26.15.1 in the container build stage and in CI (CVE-2026-143945, `JSON.parse`
+  use-after-free in V8). The runtime image contains no Node.js and was not affected.
+
+## [1.1.0] - 2026-12-13
+
+More room and a better overview in the topology view.
+
+### Added
 
 - The element palette and the details panel collapse to slim bars at the side and expand again;
   the choice is remembered.
 - Event trace, metrics and problems open in a large window on top of the app, with the filter,
   the whole kept trace and play/pause. On phones it fills the screen.
-- The default zoom is one step further out: that scale is now shown as 100 %. The zoom level appears
-  next to the controls whenever it differs from 100 %; a click resets it.
 - Overview map of the whole canvas with a frame around the visible part; drag or scroll in it to
   navigate, and show or hide it with the button in the zoom controls.
+- The zoom level appears next to the controls whenever it differs from 100 %; a click resets it.
 - The simulator version is shown as a badge next to the title.
 - All new actions are in the command palette as well.
-- Fixed: on phones the floating simulation bar was wider than the screen and cut off at both ends;
-  the zoom buttons had a bright native border and a clipped focus ring in dark mode.
 
-## 1.0.2 (2026-12-11)
+### Changed
+
+- The default zoom is one step further out: that scale is now shown as 100 %.
+
+### Fixed
+
+- On phones the floating simulation bar was wider than the screen and cut off at both ends.
+- The zoom buttons had a bright native border and a clipped focus ring in dark mode.
+
+## [1.0.2] - 2026-12-11
+
+### Fixed
 
 - `sitemap.xml` is served as `application/xml` (nginx's `mime.types` had turned it into `text/xml`).
 
-## 1.0.1 (2026-12-11)
+## [1.0.1] - 2026-12-11
 
-Search engines and hosting:
+Search engines and hosting.
+
+### Added
 
 - `robots.txt` and `sitemap.xml`, and a canonical link header, built by nginx from the request host
   (and `X-Forwarded-Proto` behind a TLS proxy), so the same image works on any domain.
-- Unknown paths now return a real 404 page instead of the app: routing uses the URL fragment, so
-  the SPA fallback was never needed (search engines reported every path as a duplicate page).
 - Favicon (a file for hosted builds, embedded in the single file), a descriptive title and
   description, Open Graph tags, `WebApplication` structured data and a `<noscript>` summary.
 
-## 1.0.0 (2026-12-11)
+### Fixed
 
-First release. The simulator covers the full planned scope:
+- Unknown paths now return a real 404 page instead of the app: routing uses the URL fragment, so
+  the SPA fallback was never needed (search engines reported every path as a duplicate page).
+
+## [1.0.0] - 2026-12-11
+
+First release. The simulator covers the full planned scope.
+
+### Added
 
 - **AMQP 0-9-1 core**: default, direct, fanout, topic and headers exchanges, alternate
   exchanges, exchange-to-exchange bindings, CC/BCC, `mandatory`, publisher confirms,
@@ -75,3 +100,10 @@ First release. The simulator covers the full planned scope:
 - **Delivery**: a single offline HTML file (also under `CSP: sandbox allow-scripts`), a distroless
   OCI image for amd64 and arm64, and an air-gapped bundle. Six languages, light and dark themes,
   WCAG 2.2 AA as the target.
+
+[Unreleased]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.0.2...v1.1.0
+[1.0.2]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.0.1...v1.0.2
+[1.0.1]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/andrlange/rabbitmq-simulator/releases/tag/v1.0.0
