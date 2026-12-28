@@ -25,8 +25,8 @@
     "airgap:bundle": "sh scripts/airgap-bundle.sh"
   },
   "dependencies": {
-    "@fontsource/atkinson-hyperlegible-mono": "5.3.1",
-    "@fontsource/atkinson-hyperlegible-next": "5.3.1",
+    "@fontsource/atkinson-hyperlegible-mono": "6.0.0",
+    "@fontsource/atkinson-hyperlegible-next": "6.0.0",
     "@xyflow/react": "13.1.0",
     "dexie": "4.4.7",
     "i18next": "27.2.15",
