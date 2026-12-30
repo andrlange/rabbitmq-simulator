@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { AboutDialog } from "./AboutDialog";
 import { NavRail } from "./NavRail";
 import { usePrefs } from "./prefs";
 import { TopBar } from "./TopBar";
@@ -72,6 +73,7 @@ export function App() {
       </div>
       <CommandPalette />
       <ShortcutsDialog />
+      <AboutDialog />
       <LiveRegion />
     </>
   );

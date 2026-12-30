@@ -52,7 +52,7 @@ function DiagramBlock({ block, ctx }: { block: Extract<Block, { kind: "diagram" 
   return (
     <figure className="ld">
       {drawing(new Set(), id)}
-      <figcaption id={id}>{block.caption}</figcaption>
+      <figcaption id={id}>{ctx.texts.captions[block.diagram] ?? block.caption}</figcaption>
       {layers.length > 0 && (
         <>
           {drawing(new Set(layers), `${id}-layers`)}

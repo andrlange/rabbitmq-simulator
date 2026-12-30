@@ -101,6 +101,9 @@ select.ctl {
   .vindex a { border: 1px solid var(--line); border-radius: 4px; margin: 0; }
   .vlist li { grid-template-columns: 1fr; gap: 0; }
 }
+/* Small phones: the version is also in the About dialog. */
+@media (max-width: 26rem) { .topbar .app-version { display: none; } }
+@media (max-width: 22rem) { .topbar .brand { display: none; } }
 /* Very narrow phones: the controls need the room. */
 @media (max-width: 349px) { .app-version { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

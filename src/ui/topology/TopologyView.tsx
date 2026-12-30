@@ -94,6 +94,7 @@ function TopologyWorkspace() {
   const showInspector = narrow ? drawer : inspectorOpen;
   return (
     <div className={`topo${narrow ? " narrow" : ""}${showInspector && narrow ? " drawer-open" : ""}${mode === "list" ? " mode-list" : ""}${paletteOpen ? "" : " pal-closed"}${inspectorOpen ? "" : " insp-closed"}`}>
+      <h1 className="sr-only">RabbitMQ Simulator: {t("nav.topology")}</h1>
       <div className="stagebar">
         <button type="button" className="ctl primary" onClick={() => openCatalog()}>{t("catalog.open")}</button>
         <FileMenu />

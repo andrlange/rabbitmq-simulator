@@ -19,7 +19,7 @@ import { gateReason } from "../topology/gate";
 import { PALETTE_GATES, PALETTE_ITEMS } from "../topology/Palette";
 import { loadDemo, openCatalog, openScenario } from "../topology/session";
 import { ROUTES } from "../useHashRoute";
-import { modKey, openLog, openPalette, openShortcuts, useOverlays } from "./overlays";
+import { modKey, openAbout, openLog, openPalette, openShortcuts, useOverlays } from "./overlays";
 
 interface Command {
   id: string;
@@ -116,6 +116,7 @@ function useCommands(): Command[] {
       { id: "view.minimap", group: view, label: minimapOpen ? t("flow.minimapHide") : t("flow.minimapShow"), run: () => { usePrefs.getState().setMinimapOpen(!minimapOpen); go("topology"); } },
       { id: "view.theme", group: view, label: t("cmd.theme", { theme: t(`theme.${THEMES[theme]}`) }), run: () => usePrefs.getState().setTheme(THEMES[theme]) },
       { id: "view.shortcuts", group: view, label: t("shortcuts.title"), shortcut: "?", run: () => openShortcuts() },
+      { id: "view.about", group: view, label: t("about.title"), keywords: "about version licence license github docs", run: () => openAbout() },
     );
 
     const demos = t("cmd.group.demos");

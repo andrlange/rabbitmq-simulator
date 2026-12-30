@@ -29,6 +29,8 @@ export interface PageTexts {
   officialDocs: string;
   /** Caption of the drawing with all layers on. */
   withLayers: (names: string[]) => string;
+  /** Replaces captions that ask to switch on a layer, by diagram id. */
+  captions: Record<string, string>;
   showAnswer: string;
   answer: string;
   licences: string;
@@ -61,6 +63,12 @@ export const PAGE_TEXTS: Record<PageLanguage, PageTexts> = {
     openDemo: "Run it from this chapter in the simulator",
     officialDocs: "Official RabbitMQ documentation",
     withLayers: (names) => `With the ${names.length === 1 ? "layer" : "layers"} ${names.map((n) => `“${n}”`).join(", ")} switched on`,
+    captions: {
+      alternate: "The routing key refund matches no binding, so the message is lost.",
+      ack: "Deliver, process and acknowledge.",
+      confirms: "Without confirms the producer does not know whether the message arrived.",
+      cluster: "The leader on node 1 sends heartbeats to its followers.",
+    },
     showAnswer: "Show the answer",
     answer: "Answer:",
     licences: "Licences",
@@ -91,6 +99,12 @@ export const PAGE_TEXTS: Record<PageLanguage, PageTexts> = {
     openDemo: "Im Simulator aus diesem Kapitel starten",
     officialDocs: "Offizielle RabbitMQ-Dokumentation",
     withLayers: (names) => `Mit ${names.length === 1 ? "eingeschaltetem Layer" : "eingeschalteten Layern"} ${names.map((n) => `„${n}“`).join(", ")}`,
+    captions: {
+      alternate: "Der Routing Key refund passt zu keinem Binding, die Nachricht geht verloren.",
+      ack: "Ausliefern, verarbeiten und bestätigen.",
+      confirms: "Ohne Confirms weiß der Producer nicht, ob die Nachricht angekommen ist.",
+      cluster: "Der Leader auf Node 1 sendet Heartbeats an seine Follower.",
+    },
     showAnswer: "Antwort zeigen",
     answer: "Antwort:",
     licences: "Lizenzen",

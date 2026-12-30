@@ -101,7 +101,7 @@ describe("static pages", () => {
         for (const s of c.sections) {
           for (const b of s.blocks) {
             const parts = b.kind === "p" ? [b.text] : b.kind === "list" ? b.items : b.kind === "box" ? [b.title, ...b.body]
-              : b.kind === "diagram" ? [b.caption, b.text] : b.kind === "demo" ? [b.text] : b.kind === "quiz" ? [b.question, ...b.options, b.why]
+              : b.kind === "diagram" ? [PAGE_TEXTS[lang].captions[b.diagram] ?? b.caption, b.text] : b.kind === "demo" ? [b.text] : b.kind === "quiz" ? [b.question, ...b.options, b.why]
                 : b.kind === "table" ? [...b.head, ...b.rows.flat()] : b.terms.flat();
             for (const part of parts) expect(text, `${prefix}${c.id}/${s.id}`).toContain(strip(part));
           }
@@ -119,6 +119,12 @@ describe("static pages", () => {
   it("says which layers the second drawing of a diagram shows", () => {
     expect(visibleText(page("learn/quorum/index.html"))).toContain("With the layer “Replication” switched on");
     expect(visibleText(page("de/learn/reliability/index.html"))).toContain("Mit eingeschaltetem Layer „Confirm“");
+  });
+
+  it("asks nobody to switch on a layer: the pages have no switches", () => {
+    const captions = PAGES.flatMap((p) => [...p.html.matchAll(/<figcaption[^>]*>(.*?)<\/figcaption>/g)].map((m) => visibleText(m[1] ?? "")));
+    expect(captions.length).toBeGreaterThan(20);
+    expect(captions.filter((c) => /layer/i.test(c))).toEqual([]);
   });
 
   it("hides quiz answers until they are opened", () => {
