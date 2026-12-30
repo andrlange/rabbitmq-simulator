@@ -7,6 +7,7 @@ import "@xyflow/react/dist/base.css";
 import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/topology.css";
+import "./styles/diagram.css";
 import "./styles/learn.css";
 import "./styles/cluster.css";
 import { StrictMode } from "react";
