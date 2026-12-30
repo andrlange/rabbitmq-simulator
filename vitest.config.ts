@@ -5,9 +5,9 @@ const pkg: unknown = JSON.parse(readFileSync(new URL("./package.json", import.me
 const version = typeof pkg === "object" && pkg !== null && "version" in pkg && typeof pkg.version === "string" ? pkg.version : "0.0.0";
 
 export default defineConfig({
-  define: { RMQSIM_VERSION: JSON.stringify(version) },
+  define: { RMQSIM_VERSION: JSON.stringify(version), RMQSIM_HOSTED: "false" },
   test: {
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "build/**/*.test.ts"],
     environment: "node",
   },
 });

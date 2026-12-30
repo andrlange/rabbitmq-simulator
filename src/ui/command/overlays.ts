@@ -1,14 +1,15 @@
-/** Open state of the overlays: command palette, keyboard shortcut overview and the large event log. */
+/** Open state of the overlays: command palette, keyboard shortcut overview, About and the large event log. */
 import { create } from "zustand";
 
 interface Overlays {
   palette: boolean;
   shortcuts: boolean;
+  about: boolean;
   /** Trace, metrics and problems in a large window instead of the docked panel. */
   log: boolean;
 }
 
-export const useOverlays = create<Overlays>(() => ({ palette: false, shortcuts: false, log: false }));
+export const useOverlays = create<Overlays>(() => ({ palette: false, shortcuts: false, about: false, log: false }));
 
 export function openPalette(open = true): void {
   useOverlays.setState({ palette: open });
@@ -16,6 +17,10 @@ export function openPalette(open = true): void {
 
 export function openShortcuts(open = true): void {
   useOverlays.setState({ shortcuts: open, palette: false });
+}
+
+export function openAbout(open = true): void {
+  useOverlays.setState({ about: open, palette: false });
 }
 
 export function openLog(open = true): void {

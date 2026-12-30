@@ -79,6 +79,15 @@ export function Logo() {
   );
 }
 
+export function IconAbout() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+      <circle cx="9" cy="9" r="7" />
+      <path d="M9 8.25v4M9 5.5v.1" />
+    </svg>
+  );
+}
+
 /** Small chevron for collapse and expand buttons. */
 export function IconChevron({ to }: { to: "left" | "right" | "up" | "down" }) {
   const d = { left: "M9 3L5 7l4 4", right: "M5 3l4 4-4 4", up: "M3 9l4-4 4 4", down: "M3 5l4 4 4-4" }[to];

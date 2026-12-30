@@ -29,7 +29,7 @@ RUN --mount=type=bind,from=npm-cache,target=/npm-cache \
 COPY --chown=65532:65532 . .
 # Two outputs: dist/ for nginx, and the self-contained single file for portals that embed
 # the app under a sandbox CSP (opaque origin: module scripts and storage are unavailable).
-RUN npm run check && npm run build && npx vite build --mode single && find dist -name "*.map" -delete
+RUN npm run check && npm run build && npx vite build --mode single && npm run check:builds && find dist -name "*.map" -delete
 
 # ---- runtime stage ------------------------------------------------------------
 FROM ${RUNTIME_IMAGE}

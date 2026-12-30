@@ -4,7 +4,8 @@ import { type Version, VERSIONS, isVersion } from "../engine/version";
 import { type VersionDiff, isEmptyDiff, versionDiff } from "../engine/versionDiff";
 import { announce } from "./announce";
 import { LANGUAGES, isLanguage } from "../i18n";
-import { IconTheme, Logo } from "./Icons";
+import { openAbout } from "./command/overlays";
+import { IconAbout, IconTheme, Logo } from "./Icons";
 import { type Theme, usePrefs } from "./prefs";
 import { useEditor } from "./topology/editor";
 import { VersionDialog } from "./VersionDialog";
@@ -68,6 +69,10 @@ export function TopBar() {
         title={`${t("theme.label")}: ${t(`theme.${theme}`)}`}
       >
         <IconTheme />
+      </button>
+      <button type="button" className="ctl about-btn" onClick={() => openAbout()} title={t("about.title")} aria-label={t("about.title")} aria-haspopup="dialog">
+        <IconAbout />
+        <span className="hide-sm" aria-hidden="true">{t("about.open")}</span>
       </button>
       {pending !== null && (
         <VersionDialog

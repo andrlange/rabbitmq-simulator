@@ -63,6 +63,10 @@ describe("container interface", () => {
     const sitemap = start < 0 ? "" : conf.slice(start, conf.indexOf("\n    }", start));
     expect(sitemap).toMatch(/types \{\s*\}/);
     expect(sitemap).toContain("default_type application/xml;");
+    // nginx rewrites only text/html and only the first match by default.
+    expect(sitemap).toContain("sub_filter_types application/xml;");
+    expect(sitemap).toContain("sub_filter_once off;");
+    expect(sitemap).toContain("simulator.invalid");
   });
 
   it("needs no frontend image from a registry", () => {

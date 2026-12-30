@@ -14,6 +14,14 @@ h1, h2, h3 { margin: 0; font-weight: 700; }
 .skip { position: absolute; left: 0.5rem; top: -3rem; z-index: 20; background: var(--raised); padding: 0.5rem 0.75rem; border: 1px solid var(--line-strong); }
 .skip:focus { top: 0.5rem; }
 
+/* introduction in #root until the app renders (hosted build) */
+.intro { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem; font-size: 1.0625rem; line-height: 1.6; }
+.intro h1 { font-size: 2rem; line-height: 1.2; }
+.intro h2 { font-size: 1.25rem; margin-top: 1.5rem; }
+.intro .lead { font-size: 1.1875rem; color: var(--ink-2); }
+.intro a { color: var(--primary); }
+.intro .links { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; padding: 0; list-style: none; }
+
 /* shell */
 .app { display: grid; grid-template-rows: var(--bar) minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); height: 100dvh; }
 .topbar { display: flex; align-items: center; gap: 0.75rem; padding: 0 0.75rem; border-bottom: 1px solid var(--line); background: var(--surface); min-width: 0; overflow: hidden; }
@@ -93,6 +101,9 @@ select.ctl {
   .vindex a { border: 1px solid var(--line); border-radius: 4px; margin: 0; }
   .vlist li { grid-template-columns: 1fr; gap: 0; }
 }
+/* Small phones: the version is also in the About dialog. */
+@media (max-width: 26rem) { .topbar .app-version { display: none; } }
+@media (max-width: 22rem) { .topbar .brand { display: none; } }
 /* Very narrow phones: the controls need the room. */
 @media (max-width: 349px) { .app-version { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
