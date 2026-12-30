@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { licensesPlugin } from "./build/licenses.ts";
 import { NOTICE_HEADER } from "./build/notice-header.ts";
+import { pagesPlugin } from "./build/pages/plugin.ts";
 
 function packageVersion(): string {
   const pkg: unknown = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
@@ -39,9 +40,9 @@ function favicon(single: boolean): Plugin {
 }
 
 // Two build targets:
-//   default  -> dist/         multi-file build for the container / static hosting
+//   default  -> dist/         multi-file build with static pages for the container / static hosting
 //   single   -> dist-single/  one self-contained index.html that runs from file://
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const single = mode === "single";
   return {
     base: "./",
@@ -51,7 +52,7 @@ export default defineConfig(({ mode }) => {
       react(),
       versionMeta(),
       favicon(single),
-      ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : []),
+      ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : [pagesPlugin({ version: APP_VERSION })]),
       licensesPlugin({ header: NOTICE_HEADER, embedInHtml: single }),
     ],
     build: {
@@ -63,6 +64,7 @@ export default defineConfig(({ mode }) => {
       // sandbox CSP); most of it is the learning path in six languages. ~480 kB gzipped.
       chunkSizeWarningLimit: 2000,
       rolldownOptions: {
+        ...(single ? {} : { input: ["index.html", "build/pages/pages.css"] }),
         onwarn(warning, defaultHandler) {
           // react-compiler-runtime marks itself "use no memo"; dropping the directive is harmless.
           if (warning.code === "MODULE_LEVEL_DIRECTIVE" && warning.id?.includes("react-compiler-runtime")) return;
@@ -70,7 +72,11 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
-    define: { RMQSIM_VERSION: JSON.stringify(APP_VERSION) },
+    define: {
+      RMQSIM_VERSION: JSON.stringify(APP_VERSION),
+      // The static pages exist only next to the hosted build.
+      RMQSIM_HOSTED: JSON.stringify(command === "build" && !single),
+    },
     worker: { format: "iife" },
   };
 });

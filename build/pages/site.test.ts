@@ -116,6 +116,11 @@ describe("static pages", () => {
     expect(html).toBe("<p><code>a&lt;b</code> &amp; &lt;img src=x&gt; &quot;q&quot;</p>");
   });
 
+  it("says which layers the second drawing of a diagram shows", () => {
+    expect(visibleText(page("learn/quorum/index.html"))).toContain("With the layer “Replication” switched on");
+    expect(visibleText(page("de/learn/reliability/index.html"))).toContain("Mit eingeschaltetem Layer „Confirm“");
+  });
+
   it("hides quiz answers until they are opened", () => {
     const quiz = LEARN.en.flatMap((c) => c.sections.flatMap((s) => s.blocks)).find((b) => b.kind === "quiz");
     if (quiz?.kind !== "quiz") throw new Error("no quiz");

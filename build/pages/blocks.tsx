@@ -43,15 +43,20 @@ function DiagramBlock({ block, ctx }: { block: Extract<Block, { kind: "diagram" 
   const spec = DIAGRAMS[block.diagram];
   if (!spec) throw new Error(`unknown diagram ${block.diagram}`);
   const layers = spec.layers ?? [];
-  const names = layers.map((l) => block.layers?.[l] ?? l).join(", ");
+  const drawing = (on: ReadonlySet<string>, labelledBy: string) => (
+    // On narrow screens the drawing keeps a readable size and scrolls.
+    <div className="ld-scroll" role="group" aria-labelledby={labelledBy} tabIndex={0}>
+      <DiagramSvg spec={spec} layers={on} labelledBy={labelledBy} animate={false} />
+    </div>
+  );
   return (
     <figure className="ld">
-      <DiagramSvg spec={spec} layers={new Set()} labelledBy={id} animate={false} />
+      {drawing(new Set(), id)}
       <figcaption id={id}>{block.caption}</figcaption>
       {layers.length > 0 && (
         <>
-          <DiagramSvg spec={spec} layers={new Set(layers)} labelledBy={`${id}-layers`} animate={false} />
-          <p className="ld-caption" id={`${id}-layers`}>+ {names}</p>
+          {drawing(new Set(layers), `${id}-layers`)}
+          <p className="ld-caption" id={`${id}-layers`}>{ctx.texts.withLayers(layers.map((l) => block.layers?.[l] ?? l))}</p>
         </>
       )}
       <details className="ld-text">

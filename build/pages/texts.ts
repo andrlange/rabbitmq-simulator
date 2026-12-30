@@ -27,6 +27,8 @@ export interface PageTexts {
   openChapter: string;
   openDemo: string;
   officialDocs: string;
+  /** Caption of the drawing with all layers on. */
+  withLayers: (names: string[]) => string;
   showAnswer: string;
   answer: string;
   licences: string;
@@ -58,6 +60,7 @@ export const PAGE_TEXTS: Record<PageLanguage, PageTexts> = {
     openChapter: "Open this chapter in the simulator",
     openDemo: "Run it from this chapter in the simulator",
     officialDocs: "Official RabbitMQ documentation",
+    withLayers: (names) => `With the ${names.length === 1 ? "layer" : "layers"} ${names.map((n) => `“${n}”`).join(", ")} switched on`,
     showAnswer: "Show the answer",
     answer: "Answer:",
     licences: "Licences",
@@ -87,6 +90,7 @@ export const PAGE_TEXTS: Record<PageLanguage, PageTexts> = {
     openChapter: "Dieses Kapitel im Simulator öffnen",
     openDemo: "Im Simulator aus diesem Kapitel starten",
     officialDocs: "Offizielle RabbitMQ-Dokumentation",
+    withLayers: (names) => `Mit ${names.length === 1 ? "eingeschaltetem Layer" : "eingeschalteten Layern"} ${names.map((n) => `„${n}“`).join(", ")}`,
     showAnswer: "Antwort zeigen",
     answer: "Antwort:",
     licences: "Lizenzen",

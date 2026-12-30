@@ -31,6 +31,7 @@ jobs:
       - run: npm run check
       - run: npm run build
       - run: npm run build:single
+      - run: npm run check:builds
       - name: npm audit (fails on any known vulnerability)
         run: npm audit --audit-level=low
       - name: Trivy filesystem scan (lockfile, secrets, misconfiguration)
