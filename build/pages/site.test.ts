@@ -155,7 +155,7 @@ describe("start page introduction", () => {
   });
 });
 
-// hreflang in sitemaps: https://developers.google.com/search/docs/specialty/international/localized-versions
+// https://www.sitemaps.org/protocol.html
 describe("sitemap", () => {
   it("lists all pages with their language versions", () => {
     const xml = renderSitemap();

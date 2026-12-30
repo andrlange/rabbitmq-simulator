@@ -22,6 +22,8 @@ For the real broker, see [rabbitmq.com](https://www.rabbitmq.com/) and the
 
 ## What's new
 
+- **1.1.2** (2026-12-30): the learning path and the version guide as web pages in English and German,
+  an introduction on the start page and an About dialog.
 - **1.1.1** (2026-12-21): security update of the container image (glibc fixes in the nginx base image).
 - **1.1.0** (2026-12-13): collapsible panels, a large event log window, an overview map and a zoom
   level display in the topology view.
@@ -60,7 +62,8 @@ Version 1.0 covers the whole planned scope:
   reliability, quorum queues, streams, super streams, clusters, glossary) in all six languages,
   with diagrams that can be layered and animated (each with a text version), short quizzes,
   "open in the simulator" links to the demos, progress kept in the browser, and a
-  presentation mode that turns every chapter into slides with speaker notes.
+  presentation mode that turns every chapter into slides with speaker notes. The hosted build also has
+  every chapter and the version guide as plain web pages in English and German (`/learn/`, `/versions/`).
 - **Scenarios**: autosave in the browser (IndexedDB), named saves, import/export as JSON,
   import/export of RabbitMQ `definitions.json`, export as `rabbitmqadmin`/`rabbitmqctl` commands
   and policy JSON, and share links that carry the whole
@@ -137,15 +140,17 @@ and the third-party license texts are all embedded. Settings are stored in the b
 ```sh
 npm run container:build        # builds rabbitmq-simulator:<version>, then scans it with Trivy
 docker run --rm -p 8080:8080 --read-only --tmpfs /tmp \
-  --cap-drop ALL --security-opt no-new-privileges rabbitmq-simulator:1.1.1
+  --cap-drop ALL --security-opt no-new-privileges rabbitmq-simulator:1.1.2
 ```
 
 Then open <http://localhost:8080>. `/healthz` answers `ok` for probes.
 
-For public hosting, nginx serves `robots.txt`, `sitemap.xml` and a canonical `Link` header built
+For public hosting, nginx serves `robots.txt`, `sitemap.xml` and a canonical `Link` header per page, built
 from the request's host, so the image needs no configuration per domain. Behind a TLS-terminating
 proxy, send `X-Forwarded-Proto: https` so these URLs use `https`. Unknown paths return 404: the
-app routes with the URL fragment and needs no fallback.
+app routes with the URL fragment and needs no fallback. `npm run container:check` tests all of this
+against a built image. On another web server, replace `https://simulator.invalid` in `sitemap.xml` with your
+own address.
 
 The image is OCI-compliant. Build attaches an SBOM and SLSA provenance, and
 `OCI_TAR=1 npm run container:build` also writes an OCI image layout tarball. The

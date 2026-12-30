@@ -7,6 +7,25 @@ same tag on [Docker Hub](https://hub.docker.com/r/andrlange/rabbitmq-simulator/t
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-30
+
+A better start page, and the learning path and version guide as pages of their own.
+
+### Added
+
+- The learning path and the version guide are also available as normal web pages in English and
+  German (`/learn/`, `/versions/`, `/de/`). They are easy to read, link to and print, work without
+  JavaScript, and link to the simulator and the matching RabbitMQ documentation.
+- "About" in the top bar and in the command palette: what the simulator does, its version and
+  licence, and links to the source code, the RabbitMQ website and its documentation.
+
+### Changed
+
+- The start page shows a short introduction while the app loads.
+- The top bar fits on phones from 320 px width.
+- The hosted build has a page directory per chapter; `sitemap.xml` and the canonical links cover all
+  pages. The single file is unchanged in use and contains no links to these pages.
+
 ## [1.1.1] - 2026-12-21
 
 Security release for the container image. The app itself is unchanged.
@@ -101,7 +120,8 @@ First release. The simulator covers the full planned scope.
   OCI image for amd64 and arm64, and an air-gapped bundle. Six languages, light and dark themes,
   WCAG 2.2 AA as the target.
 
-[Unreleased]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/andrlange/rabbitmq-simulator/compare/v1.0.1...v1.0.2

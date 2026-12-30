@@ -69,7 +69,15 @@ Add a dependency only when it is needed now (CVE surface). Prefer platform APIs.
    `vite-plugin-singlefile`, worker inlined (`?worker&inline`), fonts as data URLs, license
    texts embedded. No service worker (impossible under `file://`).
 2. **`npm run build`** → `dist/`: normal multi-file build for the container / static hosting
-   (PWA via `vite-plugin-pwa` later).
+   (PWA via `vite-plugin-pwa` later), plus the static pages below.
+
+**Static pages** (hosted build only, `build/pages/`): the learning path and the version guide as HTML in
+English and German (`/learn/<chapter>/`, `/versions/`, `/de/…`), generated from `src/data/learn/`,
+`src/data/releases.ts` and the locale files. Never write page content by hand; a new chapter needs a
+title and documentation links in `build/pages/texts.ts`. No scripts and no inline styles (CSP), relative
+links only, no domain in the build: nginx adds the canonical `Link` header and fills the origin into
+`sitemap.xml`. `RMQSIM_HOSTED` tells the app whether the pages exist. Checks: `build/pages/site.test.ts`,
+`npm run check:builds` (after both builds), `npm run container:check` (against an image).
 
 **Air-gapped and embedded** (check on every change)
 - The single file must keep working under `Content-Security-Policy: sandbox allow-scripts`
@@ -120,14 +128,15 @@ src/
     broker.ts        # one vhost: declare/bind/publish/consume/ack/nack, TTL, overflow, DLX, confirms
     (later) cluster/, protocol/, worker.ts
   data/
+    site.ts          # public addresses (repository, rabbitmq.com)
     releases.ts      # "what's new" content per version (EN required, other locales optional)
     learn/           # learning path: types, diagrams, one content file per language
   i18n/              # index.ts + locales/{en,de,es,it,fr,nl}.json
   ui/                # App shell, TopBar, NavRail, views/, prefs (zustand, persisted)
   styles/            # tokens.css (light/dark/contrast), app.css
-build/               # Vite plugins: third-party license collection
+build/               # Vite plugins: third-party license collection; pages/ = static pages (learning path, version guide)
 deploy/              # nginx.conf, security-headers.conf
-scripts/             # update-deps.mjs, container-build.sh
+scripts/             # update-deps.mjs, container-build.sh, check-builds.mjs, container-check.mjs
 docs/                # rabbitmq-versions.md (research, sources)
 mocks/               # static design mock (not part of the build)
 ```
@@ -344,7 +353,7 @@ Milestones are the order of implementation. Every item is version-gated where ap
   `npm run check`, `npm run build` and removes source maps; runtime `cgr.dev/chainguard/nginx@sha256:…`.
 - OCI labels (`org.opencontainers.image.*`), SBOM + provenance attestations, optional OCI layout tarball.
 - nginx: port 8080, user 65532, only writes to `/tmp` (read-only root FS works), real 404 page (no SPA
-  fallback: routing uses the fragment), `robots.txt`/`sitemap.xml`/canonical `Link` header built from the
+  fallback: the app routes with the fragment), `robots.txt`/`sitemap.xml`/canonical `Link` header built from the
   request host and `X-Forwarded-Proto` (never hard-code a domain in the image),
   immutable cache for `/assets/`, `no-cache` for `index.html`, `.map` → 404, `/healthz`,
   strict CSP and security headers (`deploy/security-headers.conf`).
@@ -362,7 +371,9 @@ npm run build:single     # single-file build → dist-single/index.html
 npm run security         # npm audit + trivy fs
 npm run deps:outdated    # list outdated dependencies
 npm run deps:update      # update everything (3-day cooldown; --cooldown=0 for security fixes)
-npm run container:build  # OCI image with SBOM/provenance + trivy image scan
+npm run check:builds     # checks dist/ and dist-single/ after both builds
+npm run container:build  # OCI image with SBOM/provenance + container check + trivy image scan
+npm run container:check  # pages, redirects, canonicals and sitemap of a built image
 npm run airgap:bundle    # offline bundle: single file, images, npm cache, source, SBOM
 ```
 
@@ -376,7 +387,7 @@ npm run airgap:bundle    # offline bundle: single file, images, npm cache, sourc
   `src/engine/features.ts`, then engine, then UI.
 - New UI text: add the key to all six locale files.
 - Accessibility is part of done: axe without violations, keyboard path tested.
-- Before reporting work as done: `npm run check` and both builds pass.
+- Before reporting work as done: `npm run check`, both builds and `npm run check:builds` pass.
 
 ## 12. References
 
