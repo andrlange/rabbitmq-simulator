@@ -7,7 +7,7 @@ const version = typeof pkg === "object" && pkg !== null && "version" in pkg && t
 export default defineConfig({
   define: { RMQSIM_VERSION: JSON.stringify(version) },
   test: {
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "build/**/*.test.ts"],
     environment: "node",
   },
 });
