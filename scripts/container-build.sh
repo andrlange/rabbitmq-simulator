@@ -13,6 +13,8 @@ set -- --build-arg VERSION="$VERSION" --build-arg REVISION="$REVISION" --build-a
 
 docker buildx build "$@" --load .
 
+node scripts/container-check.mjs "$IMAGE:$VERSION"
+
 if [ "${OCI_TAR:-0}" = "1" ]; then
   docker buildx build "$@" --output "type=oci,dest=rabbitmq-simulator-$VERSION.oci.tar" .
   echo "OCI layout written to rabbitmq-simulator-$VERSION.oci.tar"

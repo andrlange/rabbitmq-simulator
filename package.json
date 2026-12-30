@@ -23,6 +23,7 @@
     "deps:outdated": "npm outdated",
     "deps:update": "node scripts/update-deps.mjs",
     "container:build": "sh scripts/container-build.sh",
+    "container:check": "node scripts/container-check.mjs",
     "airgap:bundle": "sh scripts/airgap-bundle.sh"
   },
   "dependencies": {
