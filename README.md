@@ -9,6 +9,12 @@ Use it to plan topologies, test routing and failure handling, and train teams.
 It covers queues and streams for every RabbitMQ minor version from 3.5 to 4.4.
 There is no backend. You can open it as a single HTML file or run it as a container.
 
+**Try it live: [rabbitmq-simulator.cfapps.cool](https://rabbitmq-simulator.cfapps.cool/)** ·
+[Container image on Docker Hub](https://hub.docker.com/r/andrlange/rabbitmq-simulator)
+
+For the real broker, see [rabbitmq.com](https://www.rabbitmq.com/) and the
+[RabbitMQ documentation](https://www.rabbitmq.com/docs).
+
 > **Not affiliated with Broadcom.** RabbitMQ is a trademark of Broadcom Inc. and/or
 > its subsidiaries. This is an independent project that simulates RabbitMQ behaviour.
 > It contains no RabbitMQ source code and is not endorsed or sponsored by Broadcom Inc.
