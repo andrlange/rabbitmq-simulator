@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { type Version, LATEST_VERSION, isVersion } from "../engine/version";
 import { type Language, detectLanguage, isLanguage } from "../i18n";
+import { safeStorage } from "./storage";
 
 export type Theme = "system" | "light" | "dark";
 export type TopologyMode = "canvas" | "list";
@@ -50,6 +51,7 @@ export const usePrefs = create<PrefsState>()(
     }),
     {
       name: "rmqsim.prefs",
+      storage: safeStorage,
       version: 1,
       partialize: (s) => ({
         version: s.version, language: s.language, theme: s.theme, topologyMode: s.topologyMode, bottomOpen: s.bottomOpen,

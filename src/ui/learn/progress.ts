@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { safeStorage } from "../storage";
 
 interface LearnProgress {
   /** Chapters the learner marked as done. */
@@ -62,6 +63,7 @@ export const useLearnProgress = create<LearnProgress>()(
     }),
     {
       name: "rmqsim.learn",
+      storage: safeStorage,
       version: 1,
       partialize: (s) => ({ done: s.done, quiz: s.quiz, tasks: s.tasks }),
       merge: (persisted, current) => {

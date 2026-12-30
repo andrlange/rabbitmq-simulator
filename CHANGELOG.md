@@ -26,6 +26,11 @@ A better start page, and the learning path and version guide as pages of their o
 - The hosted build has a page directory per chapter; `sitemap.xml` and the canonical links cover all
   pages. The single file is unchanged in use and contains no links to these pages.
 
+### Fixed
+
+- Changing a setting no longer fails when the browser offers no storage or refuses to save; the
+  setting then applies until the page is closed.
+
 ## [1.1.1] - 2026-12-21
 
 Security release for the container image. The app itself is unchanged.
