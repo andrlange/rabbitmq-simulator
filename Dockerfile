@@ -7,8 +7,8 @@
 # Alternative: Docker Hardened Images (dhi.io/node, dhi.io/nginx) after `docker login dhi.io`;
 # pass them via --build-arg NODE_IMAGE=... --build-arg RUNTIME_IMAGE=...
 
-ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:e8014aed480534a791f45851838cdf4ce39ddcf0e01b2b3b34ed6a442dc0e1af
-ARG RUNTIME_IMAGE=cgr.dev/chainguard/nginx:latest@sha256:d3a7b97eb956c84b4818456e886afa019629f66b0dee9265ce5fd78c8fbec714
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:1dabfb70488837d4b6af93409bce6df9940e005de74e4796a174dc8f69f048c9
+ARG RUNTIME_IMAGE=cgr.dev/chainguard/nginx:latest@sha256:87f510fa94ad0a5b217424a61b974ba09e5a5a16918681b85c726e3303720d5d
 
 # ---- npm cache ------------------------------------------------------------------
 # Empty by default: npm ci downloads from the registry. For an air-gapped build, pass a
